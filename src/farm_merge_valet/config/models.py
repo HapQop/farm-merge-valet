@@ -174,7 +174,7 @@ class AppConfig(BaseModel):
     check_for_updates: bool = True
     skipped_update_version: str | None = Field(default=None, max_length=32)
 
-    theme: Literal["system", "dark", "light"] = "system"
+    theme: Literal["system", "dark", "light"] = "dark"
     start_minimized: bool = False
     bot_autostart: bool = False
     close_to_tray: bool = True

@@ -37,7 +37,7 @@ def test_config_saver_persists_without_blocking_the_request(tmp_path, monkeypatc
 
     monkeypatch.setattr(store, "persist", delayed)
     saved = QSignalSpy(saver.saved)
-    target = AppConfig(theme="dark")
+    target = AppConfig(theme="light")
 
     saver.request(target)
 
@@ -70,7 +70,7 @@ def test_config_saver_coalesces_to_the_latest_snapshot(tmp_path, monkeypatch) ->
 
     monkeypatch.setattr(store, "persist", delayed)
     saved = QSignalSpy(saver.saved)
-    saver.request(AppConfig(theme="dark"))
+    saver.request(AppConfig(theme="light"))
     assert started.wait(1)
     saver.request(AppConfig(theme="light"))
     latest = AppConfig(theme="light", idle_wait_seconds=45)
@@ -79,6 +79,6 @@ def test_config_saver_coalesces_to_the_latest_snapshot(tmp_path, monkeypatch) ->
 
     assert _wait_for_signal(app, saved)
     assert store.current == latest
-    assert persisted == [AppConfig(theme="dark"), latest]
+    assert persisted == [AppConfig(theme="light"), latest]
     saver.shutdown(latest)
     app.processEvents()

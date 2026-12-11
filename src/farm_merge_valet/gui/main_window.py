@@ -162,7 +162,7 @@ class MainWindow(QMainWindow):
         shell = QHBoxLayout(root)
         shell.setContentsMargins(0, 0, 0, 0)
         shell.setSpacing(0)
-        sidebar = QFrame()
+        self.sidebar = sidebar = QFrame()
         sidebar.setObjectName("sidebar")
         sidebar.setFixedWidth(210)
         sidebar_layout = QVBoxLayout(sidebar)
@@ -675,7 +675,8 @@ class MainWindow(QMainWindow):
             current_page = self.pages.currentWidget()
             if isinstance(current_page, QWidget):
                 refresh_widget_theme(current_page, self._draft.theme)
-            refresh_widget_theme(self.navigation, self._draft.theme)
+            # The whole sidebar, not just the list: its frame paints the background.
+            refresh_widget_theme(self.sidebar, self._draft.theme)
             refresh_widget_theme(self.overlay, self._draft.theme)
         if theme_changed:
             self.logs_page.refresh_presentation()
