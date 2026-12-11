@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import tempfile
 from dataclasses import dataclass
+from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtGui import QColor, QFocusEvent, QPalette
@@ -32,25 +34,27 @@ class _Colors:
     scroll_pressed: str
 
 
+# Graphite surfaces with one blue accent: the sidebar is the darkest layer,
+# cards sit a step above the page, and inputs a step above the cards.
 _DARK = _Colors(
-    window="#1c1b18",
-    surface="#25231f",
-    surface_subtle="#201f1b",
-    input="#171613",
-    text="#ece7dd",
-    muted="#a89f90",
-    border="#3a3731",
-    control_border="#625b50",
-    primary="#4d7c44",
-    primary_hover="#5a8b50",
+    window="#1b1e23",
+    surface="#22252b",
+    surface_subtle="#16181c",
+    input="#2a2d33",
+    text="#dcdfe4",
+    muted="#8a9099",
+    border="#2e3238",
+    control_border="#3d424a",
+    primary="#2f78b7",
+    primary_hover="#3a86c6",
     danger="#b9483a",
     danger_hover="#cc5a4a",
-    selected="#76a868",
-    disabled="#35322c",
-    disabled_text="#8c8476",
-    scroll="#4a463e",
-    scroll_hover="#625b50",
-    scroll_pressed="#7d7568",
+    selected="#4fa3e0",
+    disabled="#2a2d33",
+    disabled_text="#6f757e",
+    scroll="#33373e",
+    scroll_hover="#434850",
+    scroll_pressed="#565c66",
 )
 
 _LIGHT = _Colors(
@@ -133,6 +137,29 @@ class _KeyboardFocusFilter(QObject):
 _keyboard_focus_filter: _KeyboardFocusFilter | None = None
 
 
+_CHECK_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">'
+    '<path d="M3.5 8.2 6.6 11.2 12.5 4.9" fill="none" stroke="#ffffff" '
+    'stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+)
+
+
+def _check_icon_url() -> str:
+    """Write the checkbox tick once and return it as a stylesheet URL.
+
+    Qt style sheets draw a checked box only from an image file, and the packaged
+    executable has no writable asset folder, so the tick lives in the temp folder.
+    """
+    path = Path(tempfile.gettempdir()) / "farm-merge-valet" / "check.svg"
+    try:
+        if not path.is_file() or path.read_text(encoding="utf-8") != _CHECK_SVG:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(_CHECK_SVG, encoding="utf-8")
+    except OSError:
+        return ""
+    return path.as_posix()
+
+
 def _scrollbars(colors: _Colors) -> str:
     return f"""
 QScrollBar:vertical {{ background: transparent; border: none; width: 12px; margin: 0; }}
@@ -150,6 +177,7 @@ QAbstractScrollArea::corner {{ background: transparent; border: none; }}
 
 
 def _stylesheet(colors: _Colors) -> str:
+    check_icon = _check_icon_url()
     return f"""
 QWidget {{ color: {colors.text}; font-size: 10pt; }}
 QMainWindow, QDialog {{ background: {colors.window}; }}
@@ -184,12 +212,38 @@ QProgressBar {{
 QProgressBar::chunk {{ background: {colors.primary}; border-radius: 3px; }}
 QGroupBox {{
     background: {colors.surface}; border: 1px solid {colors.border};
-    border-radius: 6px; margin-top: 30px; padding-top: 4px;
+    border-radius: 6px; margin-top: 0; padding-top: 34px;
 }}
 QGroupBox::title {{
-    subcontrol-origin: margin; subcontrol-position: top left;
-    left: 2px; top: 4px; padding: 0; font-size: 11pt; font-weight: 600;
+    subcontrol-origin: padding; subcontrol-position: top left;
+    left: 16px; top: 12px; padding: 0; color: {colors.muted};
+    font-size: 10pt; font-weight: 600;
 }}
+QCheckBox {{ spacing: 9px; background: transparent; }}
+QCheckBox::indicator {{
+    width: 16px; height: 16px; border-radius: 3px;
+    background: {colors.input}; border: 1px solid {colors.control_border};
+}}
+QCheckBox::indicator:hover {{ border-color: {colors.selected}; }}
+QCheckBox::indicator:checked {{
+    background: {colors.selected}; border-color: {colors.selected}; image: url({check_icon});
+}}
+QCheckBox::indicator:disabled {{
+    background: {colors.disabled}; border-color: {colors.disabled};
+}}
+QCheckBox::indicator:checked:disabled {{ background: {colors.disabled_text}; }}
+QTabBar::tab {{
+    background: transparent; color: {colors.muted}; border: none;
+    border-bottom: 2px solid transparent; padding: 10px 18px; font-weight: 600;
+}}
+QTabBar::tab:selected {{ color: {colors.text}; border-bottom-color: {colors.selected}; }}
+QTabBar::tab:hover {{ color: {colors.text}; }}
+QTabWidget::pane {{ border: none; border-top: 1px solid {colors.border}; }}
+QFrame#sidebar {{
+    background: {colors.surface_subtle}; border: none; border-right: 1px solid {colors.border};
+}}
+QLabel#brandTitle {{ font-size: 12pt; font-weight: 700; letter-spacing: 1px; }}
+QLabel#brandVersion {{ color: {colors.muted}; font-size: 8pt; }}
 QLabel#saveStatus {{ color: {colors.muted}; font-weight: 600; }}
 QLabel#saveStatus[status="success"] {{ color: {colors.selected}; }}
 QLabel#saveStatus[status="error"] {{ color: {colors.danger}; }}
@@ -320,45 +374,43 @@ QToolButton#editButton:hover, QToolButton#revealButton:hover {{
     background: {colors.surface_subtle}; border-color: {colors.border};
 }}
 QFrame#advancedSection {{
-    background: {colors.surface_subtle}; border: 1px solid {colors.border}; border-radius: 5px;
+    background: {colors.window}; border: 1px solid {colors.border}; border-radius: 5px;
 }}
 QFrame#advancedSectionContent {{
     background: transparent; border: none; border-top: 1px solid {colors.border};
     border-radius: 0;
 }}
 QSlider::groove:horizontal {{
-    height: 6px; background: {colors.border}; border-radius: 3px;
+    height: 4px; background: {colors.input}; border-radius: 2px;
 }}
 QSlider::sub-page:horizontal {{
-    background: {colors.selected}; border-radius: 3px;
+    background: {colors.selected}; border-radius: 2px;
 }}
 QSlider::handle:horizontal {{
-    background: {colors.input}; border: 2px solid {colors.selected};
-    width: 14px; margin: -6px 0; border-radius: 9px;
+    background: {colors.selected}; border: 3px solid {colors.surface};
+    width: 10px; margin: -6px 0; border-radius: 8px;
 }}
 QSlider::handle:horizontal:hover,
 QSlider[keyboardFocus="true"]::handle:horizontal {{
-    background: {colors.surface_subtle};
+    border-color: {colors.input};
 }}
 QSlider:disabled::sub-page:horizontal {{ background: {colors.disabled}; }}
 QSlider:disabled::handle:horizontal {{
     background: {colors.surface_subtle}; border-color: {colors.disabled_text};
 }}
 QListWidget#navigation {{
-    background: {colors.surface_subtle}; border: none; border-right: 1px solid {colors.border};
-    padding: 14px 0 12px 0; outline: none;
+    background: transparent; border: none; padding: 4px 0 12px 0; outline: none;
 }}
 QListWidget#navigation::item {{
-    padding: 8px 14px 8px 17px; border: none; border-left: 3px solid transparent;
+    padding: 0 14px 0 20px; border: none; color: {colors.text};
 }}
 QListWidget#navigation::item:disabled {{
-    color: {colors.muted}; background: transparent; font-size: 9pt;
-    padding-top: 16px; padding-bottom: 4px; font-weight: 600;
+    color: {colors.muted}; background: transparent; font-size: 8pt;
+    padding-bottom: 6px; font-weight: 600;
 }}
-QListWidget#navigation::item:hover {{ background: {colors.surface}; }}
+QListWidget#navigation::item:hover {{ background: {colors.window}; color: {colors.text}; }}
 QListWidget#navigation::item:selected {{
-    background: {colors.window}; color: {colors.text};
-    border-left: 3px solid {colors.primary}; font-weight: 600;
+    background: {colors.surface}; color: {colors.text}; font-weight: 600;
 }}
 QTableWidget, QTreeWidget, QPlainTextEdit {{
     background: {colors.input}; alternate-background-color: {colors.surface};
@@ -366,7 +418,7 @@ QTableWidget, QTreeWidget, QPlainTextEdit {{
     selection-background-color: {colors.selected};
 }}
 QTableWidget#policyView, QTreeWidget#policyView {{
-    background: {colors.input}; alternate-background-color: {colors.surface_subtle};
+    background: {colors.surface}; alternate-background-color: {colors.window};
     border: 1px solid {colors.border}; border-radius: 6px;
     selection-background-color: {colors.border}; selection-color: {colors.text};
     outline: none;

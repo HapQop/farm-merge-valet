@@ -180,8 +180,9 @@ class SettingsToggle(QCheckBox):
             track_color = palette.color(QPalette.ColorRole.Highlight)
             knob_color = palette.color(QPalette.ColorRole.HighlightedText)
         else:
-            track_color = palette.color(QPalette.ColorRole.Mid)
-            knob_color = palette.color(QPalette.ColorRole.Base)
+            # An off switch keeps a visible track and a grey knob on dark cards.
+            track_color = palette.color(QPalette.ColorRole.Base)
+            knob_color = palette.color(QPalette.ColorRole.PlaceholderText)
         if not self.isEnabled():
             track_color = palette.color(
                 QPalette.ColorGroup.Disabled,

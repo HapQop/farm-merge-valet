@@ -17,7 +17,7 @@ from farm_merge_valet.gui.theme import apply_theme, warning_color
     ("theme", "handle_color"),
     (
         ("system", None),
-        ("dark", "#4a463e"),
+        ("dark", "#33373e"),
         ("light", "#c4bcac"),
     ),
 )
@@ -43,7 +43,7 @@ def test_themes_apply_consistent_modern_scrollbars(theme: str, handle_color: str
     ("theme", "window", "text", "base"),
     (
         ("light", "#f3f0e8", "#28251f", "#ffffff"),
-        ("dark", "#1c1b18", "#ece7dd", "#171613"),
+        ("dark", "#1b1e23", "#dcdfe4", "#2a2d33"),
     ),
 )
 def test_owned_themes_use_semantic_palettes_without_child_backplates(
@@ -117,7 +117,7 @@ def test_theme_switches_reuse_one_palette_driven_stylesheet() -> None:
 
     assert app.styleSheet() == stylesheet
     assert "palette(window)" in stylesheet
-    assert app.palette().color(QPalette.ColorRole.Window).name() == "#1c1b18"
+    assert app.palette().color(QPalette.ColorRole.Window).name() == "#1b1e23"
 
     app.setStyleSheet("")
 
@@ -139,7 +139,7 @@ def test_system_theme_replaces_all_owned_palette_roles_after_custom_theme() -> N
 
     palette = app.palette()
     is_dark = app.styleHints().colorScheme() == Qt.ColorScheme.Dark
-    expected = ("#1c1b18", "#201f1b", "#ece7dd") if is_dark else ("#f3f0e8", "#ebe6db", "#28251f")
+    expected = ("#1b1e23", "#201f1b", "#dcdfe4") if is_dark else ("#f3f0e8", "#ebe6db", "#28251f")
     assert palette.color(QPalette.ColorRole.Window).name() == expected[0]
     assert palette.color(QPalette.ColorRole.AlternateBase).name() == expected[1]
     assert palette.color(QPalette.ColorRole.Text).name() == expected[2]
@@ -151,7 +151,7 @@ def test_system_theme_replaces_all_owned_palette_roles_after_custom_theme() -> N
     ("theme", "text", "muted", "disabled"),
     (
         ("light", "#28251f", "#6b6457", "#6b6457"),
-        ("dark", "#ece7dd", "#a89f90", "#a89f90"),
+        ("dark", "#dcdfe4", "#8a9099", "#8a9099"),
     ),
 )
 def test_action_button_labels_preserve_state_contrast(

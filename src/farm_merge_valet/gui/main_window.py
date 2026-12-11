@@ -6,19 +6,22 @@ import logging
 from pathlib import Path
 
 from pydantic import ValidationError
-from PySide6.QtCore import QEvent, Qt, QTimer, QUrl
+from PySide6.QtCore import QEvent, QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
     QFileDialog,
+    QFrame,
     QHBoxLayout,
+    QLabel,
     QListWidget,
     QListWidgetItem,
     QMainWindow,
     QMessageBox,
     QStackedWidget,
     QSystemTrayIcon,
+    QVBoxLayout,
     QWidget,
 )
 
@@ -159,25 +162,34 @@ class MainWindow(QMainWindow):
         shell = QHBoxLayout(root)
         shell.setContentsMargins(0, 0, 0, 0)
         shell.setSpacing(0)
+        sidebar = QFrame()
+        sidebar.setObjectName("sidebar")
+        sidebar.setFixedWidth(210)
+        sidebar_layout = QVBoxLayout(sidebar)
+        sidebar_layout.setContentsMargins(0, 0, 0, 0)
+        sidebar_layout.setSpacing(0)
+        sidebar_layout.addWidget(self._brand_header())
         self.navigation = QListWidget()
         self.navigation.setObjectName("navigation")
-        self.navigation.setFixedWidth(192)
+        sidebar_layout.addWidget(self.navigation, 1)
         self._navigation_rows: dict[str, int] = {}
         for group, pages in self._NAVIGATION_GROUPS:
             heading = QListWidgetItem(group)
             heading.setFlags(Qt.ItemFlag.NoItemFlags)
             heading.setData(Qt.ItemDataRole.UserRole, None)
             heading.setData(Qt.ItemDataRole.UserRole + 1, "group")
-            heading.setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+            heading.setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignBottom)
+            heading.setSizeHint(QSize(0, 36))
             self.navigation.addItem(heading)
             for name in pages:
                 item = QListWidgetItem(name)
+                item.setSizeHint(QSize(0, 38))
                 item.setData(Qt.ItemDataRole.UserRole, self._NAVIGATION.index(name))
                 self.navigation.addItem(item)
                 self._navigation_rows[name] = self.navigation.count() - 1
         self.navigation.setAccessibleName("Application sections")
         self.pages = QStackedWidget()
-        shell.addWidget(self.navigation)
+        shell.addWidget(sidebar)
         shell.addWidget(self.pages, 1)
         self.setCentralWidget(root)
 
@@ -275,6 +287,28 @@ class MainWindow(QMainWindow):
         if not self._draft.check_for_updates:
             return False
         return self._update_checker.start(__version__)
+
+    @staticmethod
+    def _brand_header() -> QWidget:
+        """The application name above the sidebar sections."""
+        header = QWidget()
+        layout = QHBoxLayout(header)
+        layout.setContentsMargins(20, 22, 14, 14)
+        layout.setSpacing(10)
+        icon = QLabel()
+        icon.setPixmap(app_icon().pixmap(26, 26))
+        layout.addWidget(icon)
+        names = QVBoxLayout()
+        names.setSpacing(0)
+        title = QLabel("FARM BOT")
+        title.setObjectName("brandTitle")
+        version = QLabel(f"v{__version__}")
+        version.setObjectName("brandVersion")
+        names.addWidget(title)
+        names.addWidget(version)
+        layout.addLayout(names)
+        layout.addStretch()
+        return header
 
     def _set_current_page(self, index: int) -> None:
         item = self.navigation.item(index)

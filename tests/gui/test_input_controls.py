@@ -215,6 +215,6 @@ def test_slider_handle_is_circular(theme: str) -> None:
         control,
     )
 
-    assert handle.size() == QSize(18, 18)
+    assert handle.size() == QSize(16, 16)
 
     control.close()
