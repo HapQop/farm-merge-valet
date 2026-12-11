@@ -33,52 +33,52 @@ class _Colors:
 
 
 _DARK = _Colors(
-    window="#0d1117",
-    surface="#161b22",
-    surface_subtle="#11151b",
-    input="#0d1117",
-    text="#e6edf3",
-    muted="#a5afba",
-    border="#30363d",
-    control_border="#6e7681",
-    primary="#238636",
-    primary_hover="#2ea043",
-    danger="#da3633",
-    danger_hover="#f85149",
-    selected="#1f6feb",
-    disabled="#30363d",
-    disabled_text="#8b949e",
-    scroll="#484f58",
-    scroll_hover="#6e7681",
-    scroll_pressed="#8b949e",
+    window="#1c1b18",
+    surface="#25231f",
+    surface_subtle="#201f1b",
+    input="#171613",
+    text="#ece7dd",
+    muted="#a89f90",
+    border="#3a3731",
+    control_border="#625b50",
+    primary="#4d7c44",
+    primary_hover="#5a8b50",
+    danger="#b9483a",
+    danger_hover="#cc5a4a",
+    selected="#76a868",
+    disabled="#35322c",
+    disabled_text="#8c8476",
+    scroll="#4a463e",
+    scroll_hover="#625b50",
+    scroll_pressed="#7d7568",
 )
 
 _LIGHT = _Colors(
-    window="#ffffff",
-    surface="#ffffff",
-    surface_subtle="#f6f8fa",
+    window="#f3f0e8",
+    surface="#fbfaf6",
+    surface_subtle="#ebe6db",
     input="#ffffff",
-    text="#1f2328",
-    muted="#57606a",
-    border="#d0d7de",
-    control_border="#8c959f",
-    primary="#1f883d",
-    primary_hover="#1a7f37",
-    danger="#cf222e",
-    danger_hover="#a40e26",
-    selected="#0969da",
-    disabled="#d0d7de",
-    disabled_text="#57606a",
-    scroll="#afb8c1",
-    scroll_hover="#8c959f",
-    scroll_pressed="#6e7781",
+    text="#28251f",
+    muted="#6b6457",
+    border="#dcd5c6",
+    control_border="#a39a89",
+    primary="#3d6a37",
+    primary_hover="#335a2e",
+    danger="#a93d2c",
+    danger_hover="#8d3123",
+    selected="#4a7a43",
+    disabled="#ddd6c8",
+    disabled_text="#7a7366",
+    scroll="#c4bcac",
+    scroll_hover="#a39a89",
+    scroll_pressed="#857c6c",
 )
 
 
 def warning_color(palette: QPalette) -> QColor:
     """Return a legible warning accent for the active light or dark palette."""
     dark = palette.color(QPalette.ColorRole.Window).lightness() < 128
-    return QColor("#d29922" if dark else "#9a6700")
+    return QColor("#d4a24c" if dark else "#8a5d12")
 
 
 _PALETTE_COLORS = _Colors(
@@ -92,8 +92,8 @@ _PALETTE_COLORS = _Colors(
     control_border="palette(light)",
     primary="palette(link)",
     primary_hover="palette(link-visited)",
-    danger="#cf222e",
-    danger_hover="#a40e26",
+    danger="#b9483a",
+    danger_hover="#a93d2c",
     selected="palette(highlight)",
     disabled="palette(midlight)",
     disabled_text="palette(placeholder-text)",
@@ -153,23 +153,24 @@ def _stylesheet(colors: _Colors) -> str:
     return f"""
 QWidget {{ color: {colors.text}; font-size: 10pt; }}
 QMainWindow, QDialog {{ background: {colors.window}; }}
-QLabel#pageTitle {{ font-size: 17pt; font-weight: 600; }}
+QLabel#pageTitle {{ font-size: 18pt; font-weight: 600; }}
 QLabel#pageSubtitle, QLabel#metricLabel, QLabel#settingsHint,
 QLabel#dashboardVersion {{ color: {colors.muted}; }}
-QLabel#metricValue, QLabel#overlayStatus {{ font-size: 12pt; font-weight: 600; }}
+QLabel#metricValue, QLabel#overlayStatus {{ font-size: 14pt; font-weight: 600; }}
+QLabel#metricLabel {{ font-size: 9pt; }}
 QLabel#metricValue[state="running"], QLabel#metricValue[state="idle"] {{
-    color: {colors.primary};
+    color: {colors.selected};
 }}
 QLabel#metricValue[state="starting"], QLabel#metricValue[state="resuming"],
-QLabel#metricValue[state="paused"] {{ color: {colors.selected}; }}
+QLabel#metricValue[state="paused"] {{ color: #b07d2a; }}
 QLabel#metricValue[state="error"] {{ color: {colors.danger}; }}
 QLabel#metricValue[state="stopping"] {{ color: {colors.muted}; }}
 QFrame#card, QFrame#metricCard, QFrame#catalogOnboarding {{
-    background: {colors.surface}; border: 1px solid {colors.border}; border-radius: 10px;
+    background: {colors.surface}; border: 1px solid {colors.border}; border-radius: 6px;
 }}
 QFrame#metricCard {{ min-height: 62px; }}
 QFrame#updateBanner {{
-    background: {colors.surface}; border: 1px solid {colors.selected}; border-radius: 10px;
+    background: {colors.surface}; border: 1px solid {colors.selected}; border-radius: 6px;
 }}
 QLabel#updateBannerText {{ font-weight: 600; }}
 QFrame#catalogOnboarding {{ min-height: 210px; }}
@@ -181,17 +182,23 @@ QProgressBar {{
     border-radius: 4px; min-height: 7px; max-height: 7px;
 }}
 QProgressBar::chunk {{ background: {colors.primary}; border-radius: 3px; }}
-QGroupBox {{ border: 1px solid {colors.border}; border-radius: 8px; margin-top: 10px; }}
-QGroupBox::title {{ subcontrol-origin: margin; left: 10px; padding: 0 5px; font-weight: 600; }}
+QGroupBox {{
+    background: {colors.surface}; border: 1px solid {colors.border};
+    border-radius: 6px; margin-top: 30px; padding-top: 4px;
+}}
+QGroupBox::title {{
+    subcontrol-origin: margin; subcontrol-position: top left;
+    left: 2px; top: 4px; padding: 0; font-size: 11pt; font-weight: 600;
+}}
 QLabel#saveStatus {{ color: {colors.muted}; font-weight: 600; }}
-QLabel#saveStatus[status="success"] {{ color: {colors.primary}; }}
+QLabel#saveStatus[status="success"] {{ color: {colors.selected}; }}
 QLabel#saveStatus[status="error"] {{ color: {colors.danger}; }}
-QLabel#statusLabel {{ color: {colors.muted}; font-weight: 600; }}
-QLabel#statusLabel[status="success"] {{ color: {colors.primary}; }}
+QLabel#statusLabel {{ color: {colors.text}; font-weight: 600; }}
+QLabel#statusLabel[status="success"] {{ color: {colors.selected}; }}
 QLabel#statusLabel[status="error"] {{ color: {colors.danger}; }}
 QPushButton {{
     background: {colors.primary}; color: white; border: 1px solid {colors.primary};
-    border-radius: 6px; padding: 7px 14px; font-weight: 600;
+    border-radius: 5px; padding: 7px 16px; font-weight: 600;
 }}
 QPushButton:hover {{ background: {colors.primary_hover}; }}
 QPushButton[danger="true"] {{
@@ -206,6 +213,33 @@ QPushButton[secondary="true"] {{
 }}
 QPushButton[secondary="true"]:hover {{ background: {colors.surface_subtle}; }}
 QPushButton[shortcutButton="true"] {{ padding: 0; }}
+QPushButton[chip="true"] {{
+    background: transparent; color: {colors.muted}; border: 1px solid {colors.border};
+    border-radius: 13px; padding: 4px 12px 4px 10px; font-weight: 500;
+}}
+QPushButton[chip="true"]:checked {{
+    background: {colors.surface_subtle}; color: {colors.text}; border-color: {colors.control_border};
+}}
+QPushButton[chip="true"]:hover {{ border-color: {colors.control_border}; }}
+QPushButton[segment="true"] {{
+    background: {colors.surface}; color: {colors.muted}; border: 1px solid {colors.border};
+    border-radius: 0; padding: 5px 14px; font-weight: 500;
+}}
+QPushButton[segment="true"][first="true"] {{
+    border-top-left-radius: 5px; border-bottom-left-radius: 5px;
+}}
+QPushButton[segment="true"][last="true"] {{
+    border-top-right-radius: 5px; border-bottom-right-radius: 5px; border-left: none;
+}}
+QPushButton[segment="true"]:checked {{
+    background: {colors.surface_subtle}; color: {colors.text}; font-weight: 600;
+}}
+QPushButton[segment="true"]:hover {{ color: {colors.text}; }}
+QLabel#kpiValue {{ font-size: 20pt; font-weight: 600; }}
+QLabel#heroNow {{ font-size: 13pt; }}
+QLabel#kpiCaption {{ color: {colors.muted}; font-size: 9pt; }}
+QLabel#cardTitle {{ font-size: 11pt; font-weight: 600; }}
+QLabel#totalsValue {{ font-weight: 600; }}
 QPushButton QLabel#actionButtonLabel:enabled {{
     background: transparent; color: white; font-weight: 600;
 }}
@@ -222,7 +256,7 @@ QPushButton QLabel#shortcutKeycap:disabled {{
     background: transparent; border-color: {colors.disabled_text};
 }}
 QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {{
-    background: {colors.input}; border: 1px solid {colors.control_border}; border-radius: 6px; padding: 6px;
+    background: {colors.input}; border: 1px solid {colors.control_border}; border-radius: 5px; padding: 6px;
 }}
 QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled {{
     background: {colors.surface_subtle}; color: {colors.disabled_text};
@@ -242,7 +276,9 @@ QComboBox QAbstractItemView {{
     selection-background-color: {colors.selected}; selection-color: white;
     outline: none; padding: 4px;
 }}
-FocusAwareSpinBox, FocusAwareDoubleSpinBox {{ padding-right: 30px; }}
+FocusAwareSpinBox, FocusAwareDoubleSpinBox {{
+    padding-right: 30px; min-width: 150px; max-width: 200px;
+}}
 FocusAwareSpinBox::up-button, FocusAwareDoubleSpinBox::up-button {{
     subcontrol-origin: border; subcontrol-position: top right;
     width: 24px; background: transparent;
@@ -262,7 +298,7 @@ FocusAwareDoubleSpinBox::up-arrow, FocusAwareDoubleSpinBox::down-arrow {{
     image: none; width: 0; height: 0;
 }}
 QLineEdit[invalid="true"], QComboBox[invalid="true"],
-QSpinBox[invalid="true"], QDoubleSpinBox[invalid="true"] {{ border: 2px solid #cf222e; }}
+QSpinBox[invalid="true"], QDoubleSpinBox[invalid="true"] {{ border: 2px solid {colors.danger}; }}
 QPushButton[keyboardFocus="true"], QLineEdit[keyboardFocus="true"],
 QComboBox[keyboardFocus="true"], QSpinBox[keyboardFocus="true"],
 QDoubleSpinBox[keyboardFocus="true"], QAbstractItemView[keyboardFocus="true"],
@@ -284,7 +320,7 @@ QToolButton#editButton:hover, QToolButton#revealButton:hover {{
     background: {colors.surface_subtle}; border-color: {colors.border};
 }}
 QFrame#advancedSection {{
-    background: {colors.surface}; border: 1px solid {colors.border}; border-radius: 8px;
+    background: {colors.surface_subtle}; border: 1px solid {colors.border}; border-radius: 5px;
 }}
 QFrame#advancedSectionContent {{
     background: transparent; border: none; border-top: 1px solid {colors.border};
@@ -309,16 +345,21 @@ QSlider:disabled::handle:horizontal {{
     background: {colors.surface_subtle}; border-color: {colors.disabled_text};
 }}
 QListWidget#navigation {{
-    background: {colors.window}; border: none; border-right: 1px solid {colors.border};
-    padding: 12px 8px; outline: none;
+    background: {colors.surface_subtle}; border: none; border-right: 1px solid {colors.border};
+    padding: 14px 0 12px 0; outline: none;
 }}
-QListWidget#navigation::item {{ padding: 9px 12px; border-radius: 6px; }}
+QListWidget#navigation::item {{
+    padding: 8px 14px 8px 17px; border: none; border-left: 3px solid transparent;
+}}
 QListWidget#navigation::item:disabled {{
-    color: {colors.muted}; background: transparent;
-    padding-top: 18px; padding-bottom: 5px; font-weight: 600;
+    color: {colors.muted}; background: transparent; font-size: 9pt;
+    padding-top: 16px; padding-bottom: 4px; font-weight: 600;
 }}
 QListWidget#navigation::item:hover {{ background: {colors.surface}; }}
-QListWidget#navigation::item:selected {{ background: {colors.selected}; color: white; }}
+QListWidget#navigation::item:selected {{
+    background: {colors.window}; color: {colors.text};
+    border-left: 3px solid {colors.primary}; font-weight: 600;
+}}
 QTableWidget, QTreeWidget, QPlainTextEdit {{
     background: {colors.input}; alternate-background-color: {colors.surface};
     border: 1px solid {colors.border}; gridline-color: {colors.border};
@@ -326,8 +367,9 @@ QTableWidget, QTreeWidget, QPlainTextEdit {{
 }}
 QTableWidget#policyView, QTreeWidget#policyView {{
     background: {colors.input}; alternate-background-color: {colors.surface_subtle};
-    border: 1px solid {colors.border}; border-radius: 8px;
-    selection-background-color: {colors.selected};
+    border: 1px solid {colors.border}; border-radius: 6px;
+    selection-background-color: {colors.border}; selection-color: {colors.text};
+    outline: none;
 }}
 QTableWidget#policyView::item, QTreeWidget#policyView::item {{
     border: none; border-bottom: 1px solid {colors.border}; padding: 8px 10px;
@@ -336,19 +378,19 @@ QTableWidget#policyView::item:hover, QTreeWidget#policyView::item:hover {{
     background: {colors.surface};
 }}
 QTableWidget#policyView::item:selected, QTreeWidget#policyView::item:selected {{
-    background: {colors.selected}; color: white;
+    background: {colors.border}; color: {colors.text};
 }}
 QTableWidget#policyView::item:disabled, QTreeWidget#policyView::item:disabled {{
     color: {colors.muted};
 }}
 QWidget[policyCell="true"] {{ background: transparent; }}
 QLabel#policyBadge {{
-    background: {colors.surface}; color: {colors.muted};
-    border: 1px solid {colors.border}; border-radius: 8px;
-    padding: 3px 8px; font-size: 8pt; font-weight: 600;
+    background: transparent; color: {colors.muted};
+    border: 1px solid transparent; border-radius: 8px;
+    padding: 3px 8px; font-size: 9pt;
 }}
 QLabel#policyBadge[tone="free"] {{
-    color: {colors.primary}; border-color: {colors.primary};
+    color: {colors.selected}; border-color: {colors.selected}; font-weight: 600;
 }}
 QLabel#policyBadge[tone="coins"] {{
     background: rgba(210, 153, 34, 40); color: {colors.text}; border-color: #d29922;
@@ -360,9 +402,9 @@ QLabel#policyUnavailable {{
     font-size: 12pt; font-weight: 600;
 }}
 QLabel#policyStatus {{
-    background: {colors.surface_subtle}; color: {colors.muted};
-    border: 1px solid {colors.border}; border-radius: 8px;
-    padding: 3px 8px; font-size: 8pt; font-weight: 600;
+    background: transparent; color: {colors.muted};
+    border: 1px solid transparent; border-radius: 8px;
+    padding: 3px 8px; font-size: 9pt;
 }}
 QLabel#policyStatus[tone="applied"] {{
     color: {colors.primary}; border-color: {colors.primary};
@@ -370,11 +412,19 @@ QLabel#policyStatus[tone="applied"] {{
 QCheckBox[policyToggle="true"] {{
     background: transparent; spacing: 8px; font-weight: 600;
 }}
-QHeaderView#policyHeader {{ background: {colors.surface}; }}
+QHeaderView#policyHeader {{
+    background: transparent; border: none;
+    border-top-left-radius: 5px; border-top-right-radius: 5px;
+}}
 QHeaderView#policyHeader::section {{
     background: {colors.surface}; color: {colors.text};
     border: none; border-bottom: 1px solid {colors.border};
     padding: 0 8px; min-height: 42px; font-weight: 600;
+}}
+QHeaderView#policyHeader::section:first {{ border-top-left-radius: 5px; }}
+QHeaderView#policyHeader::section:last {{ border-top-right-radius: 5px; }}
+QHeaderView#policyHeader::section:only-one {{
+    border-top-left-radius: 5px; border-top-right-radius: 5px;
 }}
 QHeaderView#policyHeader::up-arrow,
 QHeaderView#policyHeader::down-arrow {{

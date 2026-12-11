@@ -8,7 +8,10 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from farm_merge_valet.automation.action_control import OperationKind
-from farm_merge_valet.automation.board_space import BoardSpaceAssessment
+from farm_merge_valet.automation.board_space import (
+    CRATE_PRESSURE_EMPTY_CELLS,
+    BoardSpaceAssessment,
+)
 from farm_merge_valet.automation.phases import Phase
 from farm_merge_valet.automation.runtime import ActionStatus, RuntimeConnectionError, RuntimeHealth
 from farm_merge_valet.observability.logging import log_event
@@ -32,11 +35,15 @@ class CrateWorkflow:
                 bot._defer_idle()
             return
         if board_space.needs_merge:
+            required = max(1, board_space.reserve + 1)
+            if board_space.crate_pressure:
+                # Clear a few cells first so the next claim opens a real batch.
+                required = max(required, CRATE_PRESSURE_EMPTY_CELLS + 1)
             bot._request_board_space(
                 health,
                 board_space,
                 requester="crate-reserve",
-                required_empty_cells=max(1, board_space.reserve + 1),
+                required_empty_cells=required,
                 resume_phase=Phase.CLAIM_CRATES,
             )
             return
@@ -58,6 +65,8 @@ class CrateWorkflow:
             return
         try:
             result = bot.runtime.spawn_supply_crates(limit)
+            if result.remaining is not None:
+                bot._crate_backlog = result.remaining
         except RuntimeConnectionError:
             bot._actions().defer(
                 OperationKind.CRATE,

@@ -76,7 +76,7 @@ def render_log_entries(
 def _level_color(view: QPlainTextEdit, levelno: int) -> QColor:
     dark = view.palette().base().color().lightness() < 128
     if levelno >= logging.ERROR:
-        return QColor("#f85149" if dark else "#cf222e")
+        return QColor("#d9705f" if dark else "#a93d2c")
     if levelno >= logging.WARNING:
         return warning_color(view.palette())
     if levelno >= logging.INFO:

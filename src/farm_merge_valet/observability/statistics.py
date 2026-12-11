@@ -20,6 +20,20 @@ from farm_merge_valet.observability.logging import FMV_CONTEXT_ATTRIBUTE, FMV_EV
 from farm_merge_valet.observability.metrics import MetricUpdate, metrics_for_event
 
 _DEFAULT_PATH = user_data_root() / "state" / "statistics.sqlite3"
+# Storage granularity. Ten minutes keeps a short session's trend readable.
+_BUCKET_SECONDS = 600
+# Trend categories: (key, SQL condition on the metric name).
+TREND_SERIES: tuple[tuple[str, str], ...] = (
+    ("merge", "metric = 'action.merge'"),
+    ("crates", "metric = 'crates'"),
+    (
+        "harvest",
+        "metric IN ('interaction.producer', 'interaction.depleted-producer', "
+        "'interaction.immediate')",
+    ),
+    ("clear", "metric IN ('interaction.clear', 'interaction.obstacle-loot')"),
+    ("orders", "metric = 'shop.claimed'"),
+)
 _RANGES = {
     "session": None,
     "24h": timedelta(hours=24),
@@ -41,6 +55,8 @@ class TrendBucket:
     started_at: datetime
     activity: float
     reliability: float
+    # Per-category activity (see TREND_SERIES); the rest of `activity` is "other".
+    series: tuple[tuple[str, float], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -69,6 +85,7 @@ class StatisticsService(logging.Handler):
         self._last_session_started_at: float | None = None
         self._state: str | None = None
         self._state_since: float | None = None
+        self._wait_reason: str | None = None
         self._commands: Queue[tuple[str, object]] = Queue()
         self._writer_error: BaseException | None = None
         self._closed = False
@@ -191,6 +208,7 @@ class StatisticsService(logging.Handler):
             self._session_started_at = None
             self._state = None
             self._state_since = None
+            self._wait_reason = None
         if session_id is not None:
             self._commands.put(("end", (timestamp, session_id)))
 
@@ -217,10 +235,12 @@ class StatisticsService(logging.Handler):
         with self._lock:
             if self._session_id is None:
                 return
-            self._transition_state_locked(event, occurred_at)
+            self._transition_state_locked(event, occurred_at, context)
             self._write_updates_locked(metrics_for_event(event, context, level), occurred_at)
 
-    def _transition_state_locked(self, event: str, timestamp: float) -> None:
+    def _transition_state_locked(
+        self, event: str, timestamp: float, context: dict[str, object] | None = None
+    ) -> None:
         target = None
         if event in {"bot.paused", "bot.started_paused", "bot.resume_cancelled"}:
             target = "paused"
@@ -239,30 +259,37 @@ class StatisticsService(logging.Handler):
             "shop.order_claimed",
         }:
             target = "running"
+        reason = None
+        if target == "waiting":
+            raw_reason = (context or {}).get("reason")
+            reason = str(raw_reason) if raw_reason else None
+            if self._state == "waiting" and reason != self._wait_reason:
+                # Same state, new reason: book the old reason's time separately.
+                self._close_state_locked(timestamp)
+                self._wait_reason = reason
+                return
         if target is None or target == self._state:
             return
         self._close_state_locked(timestamp)
         self._state = target
         self._state_since = timestamp
+        self._wait_reason = reason
 
     def _close_state_locked(self, timestamp: float) -> None:
         if self._state is None or self._state_since is None or timestamp <= self._state_since:
             return
-        self._write_updates_locked(
-            (
-                MetricUpdate(
-                    "duration.seconds", timestamp - self._state_since, (("state", self._state),)
-                ),
-            ),
-            timestamp,
-        )
+        elapsed = timestamp - self._state_since
+        updates = [MetricUpdate("duration.seconds", elapsed, (("state", self._state),))]
+        if self._state == "waiting" and self._wait_reason:
+            updates.append(MetricUpdate("wait.seconds", elapsed, (("reason", self._wait_reason),)))
+        self._write_updates_locked(tuple(updates), timestamp)
         self._state_since = timestamp
 
     def _write_updates_locked(self, updates: tuple[MetricUpdate, ...], timestamp: float) -> None:
         session_id = self._session_id
         if session_id is None or not updates:
             return
-        bucket = int(timestamp // 3600) * 3600
+        bucket = int(timestamp // _BUCKET_SECONDS) * _BUCKET_SECONDS
         rows = []
         for update in updates:
             dimensions = json.dumps(dict(update.dimensions), sort_keys=True, separators=(",", ":"))
@@ -279,6 +306,7 @@ class StatisticsService(logging.Handler):
             session_started = self._session_started_at or self._last_session_started_at
             active_state = self._state
             active_since = self._state_since
+            active_wait_reason = self._wait_reason
         clauses: list[str] = []
         parameters: list[object] = []
         if range_key == "session":
@@ -301,13 +329,19 @@ class StatisticsService(logging.Handler):
                 """,
                 parameters,
             ).fetchall()
+            series_columns = ",\n".join(
+                f"SUM(CASE WHEN {condition} THEN value ELSE 0 END)"
+                for _key, condition in TREND_SERIES
+            )
             trend_rows = connection.execute(
                 f"""
                 SELECT bucket_start,
-                    SUM(CASE WHEN metric LIKE 'action.%' OR metric LIKE 'interaction.%'
-                        OR metric LIKE 'workflow.%' OR metric = 'crates' THEN value ELSE 0 END),
+                    SUM(CASE WHEN (metric LIKE 'action.%' OR metric LIKE 'interaction.%'
+                        OR metric LIKE 'workflow.%' OR metric = 'crates')
+                        AND metric != 'workflow.overlay_dismissed' THEN value ELSE 0 END),
                     SUM(CASE WHEN metric LIKE 'reliability.%' OR metric IN ('warnings', 'errors')
-                        THEN value ELSE 0 END)
+                        THEN value ELSE 0 END),
+                    {series_columns}
                 FROM metric_buckets {where}
                 GROUP BY bucket_start ORDER BY bucket_start
                 """,
@@ -324,13 +358,21 @@ class StatisticsService(logging.Handler):
             live_duration = max(0.0, now - live_since)
             key = ("duration.seconds", (("state", active_state),))
             totals[key] = totals.get(key, 0.0) + live_duration
+            if active_state == "waiting" and active_wait_reason:
+                wait_key = ("wait.seconds", (("reason", active_wait_reason),))
+                totals[wait_key] = totals.get(wait_key, 0.0) + live_duration
         rows = tuple(
             StatisticsRow(metric, value, dimensions)
             for (metric, dimensions), value in sorted(totals.items())
         )
         trend = tuple(
-            TrendBucket(datetime.fromtimestamp(bucket, UTC), activity, reliability)
-            for bucket, activity, reliability in trend_rows
+            TrendBucket(
+                datetime.fromtimestamp(row[0], UTC),
+                row[1],
+                row[2],
+                tuple(zip((key for key, _ in TREND_SERIES), row[3:], strict=True)),
+            )
+            for row in trend_rows
         )
         started = (
             datetime.fromtimestamp(session_started, UTC)

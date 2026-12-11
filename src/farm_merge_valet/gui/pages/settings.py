@@ -52,6 +52,7 @@ class SettingsPage(ConfigFormPage):
         reset_all.clicked.connect(lambda _checked=False: self.reset_all_requested.emit())
         self.reset_all_button = reset_all
         self.page_layout.addWidget(self.configuration_header)
+        self.dock_configuration_header(self.configuration_header)
 
         sections = scrollable_sections(self.page_layout)
 
@@ -111,6 +112,31 @@ class SettingsPage(ConfigFormPage):
             automation_form,
             "Automatically claim supply crates",
             "auto_claim_supply_crates",
+        )
+        self._add_toggle(
+            automation_form,
+            "Skip timers when the game offers it for free",
+            "auto_skip_free_timers",
+        )
+        self._add_toggle(
+            automation_form,
+            "Claim Discovery Book rewards",
+            "auto_claim_discovery_rewards",
+        )
+        self._add_toggle(
+            automation_form,
+            "Buy an extra worker for crystals when workers run short",
+            "auto_buy_extra_worker",
+        )
+        self._add_int(
+            automation_form,
+            "Crystals to keep after buying a worker",
+            "extra_worker_gem_reserve",
+            0,
+            1_000_000_000,
+        )
+        self.controls["extra_worker_gem_reserve"].setToolTip(
+            "The worker lasts 14 days. The bot holds at most one bought worker at a time."
         )
         self.land_expansion_toggle = self._add_toggle(
             automation_form,

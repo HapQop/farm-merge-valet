@@ -41,3 +41,10 @@ assets/catalog/
 
 # Local agent state
 /.claude/
+
+# Local diagnostics and personal files (not part of the release)
+/diag_*.py
+/.tmp-*
+/my_settings.py
+/show_settings.py
+*.log

@@ -95,7 +95,7 @@ def test_controller_loads_and_refreshes_cached_live_progress(tmp_path) -> None:
     app.processEvents()
 
 
-def test_confirmed_item_action_updates_dashboard_activity(tmp_path) -> None:
+def test_confirmed_item_action_feeds_the_activity_panel(tmp_path) -> None:
     app = QApplication.instance() or QApplication([])
     store = ConfigStore(tmp_path / "config.json")
     controller = ApplicationController(store)
@@ -111,9 +111,18 @@ def test_confirmed_item_action_updates_dashboard_activity(tmp_path) -> None:
     setattr(record, FMV_EVENT_ATTRIBUTE, "action.confirmed")
     setattr(record, FMV_CONTEXT_ATTRIBUTE, {"effect": "merge"})
 
+    setattr(
+        record, FMV_CONTEXT_ATTRIBUTE, {"effect": "merge", "item_name": "wheat", "item_tier": 1}
+    )
+    received = []
+    controller.activity_changed.connect(received.append)
+
     controller._on_record(record)
 
-    assert controller.status.last_activity == "Merge confirmed: (1, 1) -> (1, 2)."
+    # Routine confirmations go to the Russian activity feed, not the status line.
+    assert controller.status.last_activity == "No activity yet"
+    assert received and received[-1].recent[0][1].text == "Объединение: пшеница 1 → 2"
+    assert received[-1].counters == {"merge": 1}
     controller.shutdown()
     app.processEvents()
 

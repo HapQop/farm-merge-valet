@@ -11,9 +11,9 @@ from urllib.parse import urlparse
 import httpx
 from PySide6.QtCore import QObject, Signal, SignalInstance
 
-RELEASES_PAGE_URL = "https://github.com/zhenga8533/farm-merge-valet/releases"
-_RELEASES_URL = "https://api.github.com/repos/zhenga8533/farm-merge-valet/releases"
-_RELEASE_PATH_PREFIX = "/zhenga8533/farm-merge-valet/releases/"
+RELEASES_PAGE_URL = "https://github.com/HapQop/farm-merge-valet/releases"
+_RELEASES_URL = "https://api.github.com/repos/HapQop/farm-merge-valet/releases"
+_RELEASE_PATH_PREFIX = "/HapQop/farm-merge-valet/releases/"
 _RELEASES_PER_PAGE = 30
 _VERSION_PATTERN = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$")
 # The release workflow appends GitHub's generated pull request list and compare link

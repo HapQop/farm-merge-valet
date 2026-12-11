@@ -4,6 +4,7 @@ from farm_merge_valet.core.obstacles import (
     ObstacleState,
     WorkerState,
     plan_obstacle_clear,
+    workers_are_short,
 )
 
 
@@ -144,3 +145,21 @@ def test_priority_focus_can_prefer_lower_on_the_board_over_lower_tier() -> None:
         )
         == large_tier_south
     )
+
+
+def test_workers_are_short_only_when_a_worker_is_the_missing_piece() -> None:
+    waiting = candidate((1, 0), movable=False, remaining=2, total=3, cost=5)
+    busy = candidate((2, 0), movable=False, remaining=2, total=3, clearing=True)
+
+    assert workers_are_short([busy, waiting], 50, WorkerState(1, 0))
+    assert not workers_are_short([busy, waiting], 50, WorkerState(2, 1))
+    # Energy, not a worker, is what is missing here.
+    assert not workers_are_short([busy, waiting], 3, WorkerState(1, 0))
+    assert not workers_are_short([busy], 50, WorkerState(1, 0))
+    assert not workers_are_short([busy, waiting], 50, None)
+
+
+def test_obstacle_needing_more_workers_than_owned_is_a_shortage() -> None:
+    big = candidate((1, 0), movable=False, remaining=3, total=3, required_workers=2)
+
+    assert workers_are_short([big], 50, WorkerState(1, 1))

@@ -130,6 +130,11 @@ class AppConfig(BaseModel):
     event_default_enabled: bool = True
     event_automation_overrides: dict[str, bool] = Field(default_factory=dict)
     auto_claim_event_rewards: bool = True
+    auto_claim_discovery_rewards: bool = True
+    auto_skip_free_timers: bool = True
+    auto_buy_extra_worker: bool = False
+    extra_worker_gem_reserve: int = Field(default=50, ge=0, le=1_000_000_000)
+    extra_worker_max_purchased: int = Field(default=1, ge=1, le=5)
     event_visit_energy_threshold: int = Field(default=50, ge=0, le=1_000_000_000)
     event_energy_check_minutes: int = Field(default=60, ge=0, le=1440)
     land_expansion_automation_enabled: bool = False

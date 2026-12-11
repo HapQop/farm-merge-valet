@@ -250,6 +250,8 @@ class MainWindow(QMainWindow):
         controller.building_repairs_changed.connect(self.shops_page.set_building_repairs)
         controller.building_repairs_changed.connect(self.buildings_page.set_building_repairs)
         controller.statistics_changed.connect(self.statistics_page.set_snapshot)
+        controller.activity_changed.connect(self.dashboard_page.set_activity)
+        controller.activity_changed.connect(self.statistics_page.activity_panel.set_activity)
         controller.statistics_exported.connect(
             lambda path: self.statistics_page.status_label.set_success(f"Exported to {path}")
         )
@@ -304,6 +306,10 @@ class MainWindow(QMainWindow):
         self.dashboard_page.run_requested.connect(self.controller.toggle_running)
         self.dashboard_page.pause_requested.connect(self.controller.toggle_pause)
         self.dashboard_page.overlay_requested.connect(self._toggle_overlay)
+        self.dashboard_page.game_window_toggle_requested.connect(self.controller.toggle_game_window)
+        self.controller.game_window_hidden_changed.connect(
+            self.dashboard_page.set_game_window_hidden
+        )
         self.dashboard_page.update_notes_requested.connect(self._show_update_notes)
         self.dashboard_page.update_download_requested.connect(self._open_update_download)
         self.dashboard_page.update_skip_requested.connect(self._skip_available_update)

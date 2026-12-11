@@ -54,6 +54,18 @@ class FakeRuntime:
         self.shop_orders: tuple[ShopOrder, ...] = ()
         self.board_state: dict[tuple[int, int], LiveCellState] | None = {}
 
+    def skip_free_timer(self):
+        self.free_skips = getattr(self, "free_skips", 0) + 1
+        return getattr(
+            self, "free_skip_result", ActionResult(ActionStatus.REJECTED, "no-free-skip")
+        )
+
+    def claim_discovery_rewards(self):
+        self.discovery_claims = getattr(self, "discovery_claims", 0) + 1
+        return getattr(
+            self, "discovery_result", ActionResult(ActionStatus.REJECTED, "nothing-to-claim")
+        )
+
     def set_cancel_event(self, cancel_event):
         self.cancel_event = cancel_event
 
@@ -152,6 +164,8 @@ def bare_bot() -> Bot:
     bot._blueprint_policy_keys = {"milk": "ingredients/milk"}
     bot._direct_interaction_ids = frozenset({"milk"})
     bot._reward_interaction_ids = frozenset()
+    bot._mergeable_ids = frozenset()
+    bot._crate_backlog = 0
     bot._clearable_ids = frozenset()
     bot._shovelable_ids = frozenset()
     bot._decorative_building_ids = frozenset()
@@ -1224,3 +1238,74 @@ def test_live_sync_classifies_only_catalogued_collectable_items() -> None:
     assert bot.board.get_cell((0, 0)).kind is CellKind.INTERACTABLE
     assert bot.board.get_cell((1, 0)).kind is CellKind.INTERACTABLE
     assert bot.board.get_cell((2, 0)).kind is CellKind.OTHER
+
+
+def _crowded_board_with_wheat(bot: Bot, empty_cells: int) -> ItemRef:
+    wheat = ItemRef("crops", "wheat", 1)
+    bot._max_item_tiers[wheat.identity] = 2
+    for x in range(3):
+        bot.board.set_cell((x, 0), Cell(CellKind.ITEM, wheat))
+    bot.board.set_cell((3, 0), Cell(CellKind.ITEM, ItemRef("currencies", "coin", 1)))
+    bot.board.set_cell((10, 0), Cell(CellKind.ITEM, wheat))
+    bot.board.set_cell((12, 0), Cell(CellKind.ITEM, wheat))
+    for x in range(empty_cells):
+        bot.board.set_cell((x, 5), Cell(CellKind.EMPTY))
+    return wheat
+
+
+def test_crate_backlog_on_a_crowded_board_merges_threes_before_gathering_fives() -> None:
+    bot = bare_bot()
+    wheat = _crowded_board_with_wheat(bot, empty_cells=2)
+    bot._crate_backlog = 50
+
+    space = bot._assess_board_space()
+
+    assert space.crate_pressure
+    assert space.needs_merge
+    assert space.merge_actions[0].item == wheat
+    assert space.merge_actions[0].target_size == 3
+    assert space.merge_actions[0].effect is MoveEffect.MERGE
+
+
+def test_without_a_crate_backlog_a_crowded_board_keeps_gathering_fives() -> None:
+    bot = bare_bot()
+    _crowded_board_with_wheat(bot, empty_cells=2)
+    bot._crate_backlog = 0
+
+    space = bot._assess_board_space()
+
+    assert not space.crate_pressure
+    assert all(action.target_size == 5 for action in space.merge_actions)
+
+
+def test_crate_backlog_does_not_force_threes_while_the_board_has_room() -> None:
+    bot = bare_bot()
+    _crowded_board_with_wheat(bot, empty_cells=12)
+    bot._crate_backlog = 50
+
+    space = bot._assess_board_space()
+
+    assert not space.crate_pressure
+    assert all(action.target_size == 5 for action in space.merge_actions)
+
+
+def test_crate_claims_remember_the_backlog_and_merge_first_under_pressure() -> None:
+    bot = bare_bot()
+    for x in range(8):
+        bot.board.set_cell((x, 5), Cell(CellKind.EMPTY))
+    bot.runtime.spawn_supply_crates = lambda limit: CrateSpawnResult(
+        ActionStatus.SUBMITTED, limit, 40, available_before=40 + limit
+    )
+    bot._step_claim_crates(health(advancing=True), bot._assess_board_space())
+    assert bot._crate_backlog == 40
+
+    wheat = _crowded_board_with_wheat(bot, empty_cells=2)
+    for x in range(2, 8):
+        bot.board.set_cell((x, 5), Cell(CellKind.ITEM, ItemRef("crops", "corn", 1)))
+    bot.phase = Phase.CLAIM_CRATES
+    bot._step_claim_crates(health(advancing=True), bot._assess_board_space())
+
+    assert bot.phase is Phase.MERGE
+    assert bot._board_space_request is not None
+    assert bot._board_space_request.required_empty_cells == 4
+    assert wheat in {action.item for action in bot._assess_board_space().merge_actions}

@@ -32,6 +32,7 @@ class WorkflowContext(Protocol):
     _interrupt_event: Event
     _storage_bubbles: tuple[Any, ...] | None
     _marketplace_catalog: tuple[Any, ...]
+    _crate_backlog: int
 
     @property
     def _action_event_context(self) -> Any: ...

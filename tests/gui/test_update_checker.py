@@ -18,7 +18,7 @@ from farm_merge_valet.gui.services.update_checker import (
     releases_since,
 )
 
-_RELEASE_URL = "https://github.com/zhenga8533/farm-merge-valet/releases/tag/{tag}"
+_RELEASE_URL = "https://github.com/HapQop/farm-merge-valet/releases/tag/{tag}"
 
 
 def _release(tag: str, body: str = "", **fields: object) -> dict[str, object]:

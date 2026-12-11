@@ -9,6 +9,7 @@ from PySide6.QtGui import QIcon, QPainter, QPalette, QPen
 from PySide6.QtWidgets import QApplication, QHeaderView, QStyle, QStyleOptionHeader, QWidget
 
 from farm_merge_valet.gui.components.policy_view import PolicyCheckBox
+from farm_merge_valet.gui.i18n_ru import header_label
 
 _CONTROL_LEFT_MARGIN = 8
 _HEADER_VERTICAL_PADDING = 6
@@ -167,7 +168,7 @@ class BulkToggleHeader(QHeaderView):
 
     def _section_label(self, logical_index: int) -> str:
         if logical_index in self._labels:
-            return self._labels[logical_index]
+            return header_label(self._labels[logical_index])
         value = self.model().headerData(
             logical_index,
             self.orientation(),

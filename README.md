@@ -1,5 +1,14 @@
 # Farm Merge Valet
 
+> **Русская версия.** Это форк [zhenga8533/farm-merge-valet](https://github.com/zhenga8533/farm-merge-valet)
+> (лицензия MIT) с русским интерфейсом и доработками: журнал действий, новая
+> статистика, кнопка «Спрятать окно игры», бесплатный пропуск таймеров, награды
+> Discovery Book и Daily Quests, докупка рабочего за кристаллы (по желанию).
+>
+> **Как запустить:** скачайте `farm-merge-valet.exe` со страницы релизов этого
+> репозитория и запустите. Python не нужен. В открывшемся Chrome войдите в
+> Discord сами и откройте игру; бот работает только внутри этого окна браузера.
+
 Farm Merge Valet automates Farm Merge Valley through the Chromium DevTools
 Protocol (CDP) and the game's own interaction systems. It reads authoritative
 game state and submits actions without moving the mouse, typing into the game,

@@ -102,3 +102,31 @@ def plan_obstacle_clear(
     ):
         return None
     return available[0]
+
+
+def workers_are_short(
+    candidates: list[ObstacleCandidate],
+    energy: int | None,
+    workers: WorkerState | None,
+    minimum_energy_reserve: int = 0,
+    priority_focus: ObstaclePriorityFocus = ObstaclePriorityFocus.STARTED,
+) -> bool:
+    """Whether the next obstacle waits only because no worker is free.
+
+    Energy must already cover that obstacle, so a shortage never hides an energy
+    shortfall that another worker would not fix.
+    """
+    waiting = sorted(
+        (candidate for candidate in candidates if not candidate.state.clearing),
+        key=lambda candidate: obstacle_priority(candidate, priority_focus),
+    )
+    if not waiting or energy is None or workers is None:
+        return False
+    required = waiting[0].state.required_workers
+    cost = waiting[0].state.energy_cost
+    return (
+        required is not None
+        and cost is not None
+        and energy - cost >= minimum_energy_reserve
+        and workers.available < required
+    )

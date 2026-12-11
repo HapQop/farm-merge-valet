@@ -61,6 +61,9 @@ class LogsPage(AppPage):
         self.view = QPlainTextEdit()
         configure_log_view(self.view, maximum_blocks=2000)
         self.view.setAccessibleName("Application logs")
+        self.view.setPlaceholderText(
+            "Записей пока нет. Они появятся здесь, когда бот начнёт работать."
+        )
         self.page_layout.addWidget(self.view, 1)
         self._entries: deque[LogEntry] = deque(maxlen=2000)
 

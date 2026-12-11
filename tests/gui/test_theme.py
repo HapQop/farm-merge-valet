@@ -17,8 +17,8 @@ from farm_merge_valet.gui.theme import apply_theme, warning_color
     ("theme", "handle_color"),
     (
         ("system", None),
-        ("dark", "#484f58"),
-        ("light", "#afb8c1"),
+        ("dark", "#4a463e"),
+        ("light", "#c4bcac"),
     ),
 )
 def test_themes_apply_consistent_modern_scrollbars(theme: str, handle_color: str | None) -> None:
@@ -42,8 +42,8 @@ def test_themes_apply_consistent_modern_scrollbars(theme: str, handle_color: str
 @pytest.mark.parametrize(
     ("theme", "window", "text", "base"),
     (
-        ("light", "#ffffff", "#1f2328", "#ffffff"),
-        ("dark", "#0d1117", "#e6edf3", "#0d1117"),
+        ("light", "#f3f0e8", "#28251f", "#ffffff"),
+        ("dark", "#1c1b18", "#ece7dd", "#171613"),
     ),
 )
 def test_owned_themes_use_semantic_palettes_without_child_backplates(
@@ -77,7 +77,7 @@ def test_form_controls_share_application_owned_affordances() -> None:
     assert "QSlider::groove:horizontal" in stylesheet
     assert "QSlider::handle:horizontal" in stylesheet
     assert "border: 1px solid palette(light)" in stylesheet
-    assert app.palette().color(QPalette.ColorRole.Light).name() == "#8c959f"
+    assert app.palette().color(QPalette.ColorRole.Light).name() == "#a39a89"
     assert ":focus" not in stylesheet
     assert 'QPushButton[keyboardFocus="true"]' in stylesheet
 
@@ -117,7 +117,7 @@ def test_theme_switches_reuse_one_palette_driven_stylesheet() -> None:
 
     assert app.styleSheet() == stylesheet
     assert "palette(window)" in stylesheet
-    assert app.palette().color(QPalette.ColorRole.Window).name() == "#0d1117"
+    assert app.palette().color(QPalette.ColorRole.Window).name() == "#1c1b18"
 
     app.setStyleSheet("")
 
@@ -125,9 +125,9 @@ def test_theme_switches_reuse_one_palette_driven_stylesheet() -> None:
 def test_warning_accent_follows_owned_theme() -> None:
     app = QApplication.instance() or QApplication([])
     apply_theme(app, "light")
-    assert warning_color(app.palette()).name() == "#9a6700"
+    assert warning_color(app.palette()).name() == "#8a5d12"
     apply_theme(app, "dark")
-    assert warning_color(app.palette()).name() == "#d29922"
+    assert warning_color(app.palette()).name() == "#d4a24c"
     app.setStyleSheet("")
 
 
@@ -139,7 +139,7 @@ def test_system_theme_replaces_all_owned_palette_roles_after_custom_theme() -> N
 
     palette = app.palette()
     is_dark = app.styleHints().colorScheme() == Qt.ColorScheme.Dark
-    expected = ("#0d1117", "#11151b", "#e6edf3") if is_dark else ("#ffffff", "#f6f8fa", "#1f2328")
+    expected = ("#1c1b18", "#201f1b", "#ece7dd") if is_dark else ("#f3f0e8", "#ebe6db", "#28251f")
     assert palette.color(QPalette.ColorRole.Window).name() == expected[0]
     assert palette.color(QPalette.ColorRole.AlternateBase).name() == expected[1]
     assert palette.color(QPalette.ColorRole.Text).name() == expected[2]
@@ -150,8 +150,8 @@ def test_system_theme_replaces_all_owned_palette_roles_after_custom_theme() -> N
 @pytest.mark.parametrize(
     ("theme", "text", "muted", "disabled"),
     (
-        ("light", "#1f2328", "#57606a", "#57606a"),
-        ("dark", "#e6edf3", "#a5afba", "#a5afba"),
+        ("light", "#28251f", "#6b6457", "#6b6457"),
+        ("dark", "#ece7dd", "#a89f90", "#a89f90"),
     ),
 )
 def test_action_button_labels_preserve_state_contrast(

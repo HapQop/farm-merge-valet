@@ -96,6 +96,7 @@ class BuildingsPage(CatalogTreePage):
         for column in range(1, 5):
             self.bulk_header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
         self.page_layout.addWidget(self.toolbar)
+        self.dock_configuration_header(self.configuration_header)
         self.page_layout.addWidget(self.tree, 1)
         self._apply_sort_preference()
         self.bulk_header.sortIndicatorChanged.connect(self._sort_changed)

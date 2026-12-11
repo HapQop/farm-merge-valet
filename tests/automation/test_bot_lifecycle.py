@@ -57,6 +57,25 @@ class FakeRuntime:
         self.event_action_result = ActionResult(ActionStatus.SUBMITTED)
         self.configured_crate_delays: list[tuple[float, float]] = []
 
+    def skip_free_timer(self):
+        self.free_skips = getattr(self, "free_skips", 0) + 1
+        return getattr(
+            self, "free_skip_result", ActionResult(ActionStatus.REJECTED, "no-free-skip")
+        )
+
+    def buy_extra_worker(self, gem_reserve, max_purchased):
+        self.worker_purchases = getattr(self, "worker_purchases", [])
+        self.worker_purchases.append((gem_reserve, max_purchased))
+        return getattr(
+            self, "worker_purchase_result", ActionResult(ActionStatus.REJECTED, "not-enough-gems")
+        )
+
+    def claim_discovery_rewards(self):
+        self.discovery_claims = getattr(self, "discovery_claims", 0) + 1
+        return getattr(
+            self, "discovery_result", ActionResult(ActionStatus.REJECTED, "nothing-to-claim")
+        )
+
     def set_cancel_event(self, cancel_event):
         self.cancel_event = cancel_event
 
@@ -198,6 +217,8 @@ def bare_bot() -> Bot:
     bot._blueprint_policy_keys = {"milk": "ingredients/milk"}
     bot._direct_interaction_ids = frozenset({"milk"})
     bot._reward_interaction_ids = frozenset()
+    bot._mergeable_ids = frozenset()
+    bot._crate_backlog = 0
     bot._shovelable_ids = frozenset()
     bot._last_health = None
     bot._last_wait_reason = None
@@ -1122,3 +1143,142 @@ def test_event_idle_skips_supply_crates_and_returns_home() -> None:
 
     assert bot.runtime.spawn_limits == []
     assert bot.runtime.event_actions == [("return", "jungle")]
+
+
+def test_event_island_waits_for_a_clearing_worker_instead_of_bouncing_home() -> None:
+    from farm_merge_valet.automation.runtime import LiveCellState
+    from farm_merge_valet.core.obstacles import ObstacleState
+
+    bot = bare_bot()
+    bot.config = AppConfig(
+        event_automation_enabled=True,
+        event_visit_energy_threshold=50,
+        event_energy_check_minutes=0,
+    )
+    clock = [1_000.0]
+    bot._now = lambda: clock[0]
+    island = EventState(
+        "tropical", "Tropical", True, True, current=True, can_return=True, energy=135
+    )
+    bot._event_state = island
+    bot._live_cells = {
+        (79, 80): LiveCellState(
+            True,
+            "islandpalmtree_small",
+            1,
+            obstacle=ObstacleState(2, 3, None, False, clearing=True),
+        )
+    }
+
+    bot._defer_idle()
+    clock[0] += 60
+    bot._defer_idle()
+    assert bot.runtime.event_actions == []
+
+    clock[0] += 31
+    bot._defer_idle()
+    assert bot.runtime.event_actions == [("return", "tropical")]
+
+    home = EventState("tropical", "Tropical", True, True, can_enter=True, energy=135)
+    assert bot._handle_event_state(home)
+    bot._event_state = home
+    bot._defer_idle()
+    assert bot.runtime.event_actions == [("return", "tropical")]
+
+    bot._event_state = EventState("tropical", "Tropical", True, True, can_enter=True, energy=140)
+    bot._defer_idle()
+    assert bot.runtime.event_actions == [("return", "tropical"), ("enter", "tropical")]
+
+
+def test_free_timer_skip_and_discovery_rewards_are_checked_on_their_own_schedule(caplog) -> None:
+    bot = bare_bot()
+    clock = [100.0]
+    bot._now = lambda: clock[0]
+    own = health(advancing=True)
+    bot.runtime.free_skip_result = ActionResult(ActionStatus.SUBMITTED, "Cooldown:71,65")
+
+    with caplog.at_level(logging.INFO):
+        assert bot._step_free_rewards(own)
+    assert bot.runtime.free_skips == 1
+    assert any("Skipped a timer for free" in message for message in caplog.messages)
+
+    bot.runtime.free_skip_result = ActionResult(ActionStatus.REJECTED, "no-free-skip")
+    clock[0] += 1
+    assert not bot._step_free_rewards(own)
+    assert bot.runtime.free_skips == 1
+    assert bot.runtime.discovery_claims == 1
+
+    bot._next_discovery_check_at = 0.0
+    bot.runtime.discovery_result = ActionResult(
+        ActionStatus.SUBMITTED, '[{"id": "goat_3", "key": "gems", "amount": 2}]'
+    )
+
+    clock[0] += 2
+    with caplog.at_level(logging.INFO):
+        assert bot._step_free_rewards(own)
+    assert bot.runtime.free_skips == 2
+    assert bot.runtime.discovery_claims == 2
+    assert any("gems ×2" in message for message in caplog.messages)
+
+    clock[0] += 30
+    bot._step_free_rewards(own)
+    assert bot.runtime.discovery_claims == 2
+
+
+def test_free_rewards_respect_their_settings() -> None:
+    bot = bare_bot()
+    bot.config = AppConfig(auto_skip_free_timers=False, auto_claim_discovery_rewards=False)
+
+    assert not bot._step_free_rewards(health(advancing=True))
+    assert getattr(bot.runtime, "free_skips", 0) == 0
+    assert getattr(bot.runtime, "discovery_claims", 0) == 0
+
+
+def test_extra_worker_is_bought_only_after_a_lasting_shortage(caplog) -> None:
+    bot = bare_bot()
+    bot.config = AppConfig(
+        auto_skip_free_timers=False,
+        auto_claim_discovery_rewards=False,
+        auto_buy_extra_worker=True,
+        extra_worker_gem_reserve=50,
+    )
+    clock = [1000.0]
+    bot._now = lambda: clock[0]
+    own = health(advancing=True)
+
+    bot._worker_shortage_since = 1000.0
+    clock[0] += 60
+    assert not bot._step_free_rewards(own)
+    assert getattr(bot.runtime, "worker_purchases", []) == []
+
+    clock[0] += 200
+    bot.runtime.worker_purchase_result = ActionResult(
+        ActionStatus.SUBMITTED, '{"cost": 225, "days": 14}'
+    )
+    with caplog.at_level(logging.INFO):
+        assert bot._step_free_rewards(own)
+    assert bot.runtime.worker_purchases == [(50, 1)]
+    assert bot._worker_shortage_since is None
+    assert any("225 crystals" in message for message in caplog.messages)
+
+
+def test_extra_worker_purchase_waits_between_attempts_and_needs_the_setting() -> None:
+    bot = bare_bot()
+    bot.config = AppConfig(
+        auto_skip_free_timers=False, auto_claim_discovery_rewards=False, auto_buy_extra_worker=True
+    )
+    clock = [5000.0]
+    bot._now = lambda: clock[0]
+    own = health(advancing=True)
+    bot._worker_shortage_since = 0.0
+
+    assert not bot._step_free_rewards(own)
+    clock[0] += 60
+    assert not bot._step_free_rewards(own)
+    assert len(bot.runtime.worker_purchases) == 1
+
+    assert not bot._step_free_rewards(health(advancing=True, farm_scene=FarmSceneKind.VISITOR))
+    bot.config = AppConfig(auto_buy_extra_worker=False)
+    clock[0] += 3600
+    assert not bot._step_free_rewards(own)
+    assert len(bot.runtime.worker_purchases) == 1

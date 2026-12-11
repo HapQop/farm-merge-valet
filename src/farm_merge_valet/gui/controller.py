@@ -23,12 +23,14 @@ from farm_merge_valet.browser import (
     GameLoadTimeoutError,
 )
 from farm_merge_valet.cdp.capture import capture_game_screenshot
+from farm_merge_valet.cdp.targets import toggle_game_window
 from farm_merge_valet.cdp.transport import CdpConnectionError
 from farm_merge_valet.composition import create_bot, create_catalog_sync_service
 from farm_merge_valet.config import AppConfig, ConfigStore
 from farm_merge_valet.config.change_policy import BOT_RESTART_FIELDS, BROWSER_RESTART_FIELDS
 from farm_merge_valet.config.hotkeys import HotkeyBindings
 from farm_merge_valet.core.upgrade_progress import UpgradeProgress
+from farm_merge_valet.gui.activity_feed import SessionActivity
 from farm_merge_valet.gui.services.background_operation import (
     BackgroundOperationCancelled,
     BackgroundOperationRunner,
@@ -111,6 +113,7 @@ class ApplicationController(QObject):
     browser_operation_changed = Signal(bool)
     browser_status_changed = Signal(str)
     browser_state_changed = Signal(object)
+    game_window_hidden_changed = Signal(bool)
     game_sync_operation_changed = Signal(bool)
     game_sync_status_changed = Signal(str)
     catalog_setup_failed = Signal(str)
@@ -120,6 +123,7 @@ class ApplicationController(QObject):
     building_repairs_changed = Signal(object)
     catalog_freshness_changed = Signal(object)
     statistics_changed = Signal(object)
+    activity_changed = Signal(object)
     statistics_exported = Signal(object)
     statistics_reset = Signal(object)
     shutdown_complete = Signal()
@@ -131,6 +135,7 @@ class ApplicationController(QObject):
         self.store = store
         self.config = store.current
         self.status = ApplicationStatus()
+        self.activity = SessionActivity()
         self.statistics = statistics
         self._statistics_operations = (
             StatisticsOperations(statistics, self) if statistics is not None else None
@@ -244,6 +249,9 @@ class ApplicationController(QObject):
         if self._shutting_down or (self._worker is not None and self._worker.is_alive()):
             return
         self._stopping = False
+        self.activity.reset()
+        self.activity.now = "Запускаю браузер и игру"
+        self.activity_changed.emit(self.activity)
         if self.statistics is not None:
             try:
                 self.statistics.start_session()
@@ -475,6 +483,20 @@ class ApplicationController(QObject):
     def restart_browser(self) -> None:
         self._run_browser_operation("restart")
 
+    def toggle_game_window(self) -> None:
+        """Hide the game window off-screen or bring it back; works while the bot runs."""
+        port = self.store.current.cdp_port
+
+        def work() -> None:
+            try:
+                hidden = toggle_game_window(port)
+            except (CdpConnectionError, OSError, ValueError) as exc:
+                self.error.emit(f"Could not move the game window: {exc}")
+                return
+            self.game_window_hidden_changed.emit(hidden)
+
+        threading.Thread(target=work, name="game-window", daemon=True).start()
+
     def _run_browser_operation(self, operation: str) -> None:
         if operation != "refresh" and self.status.state.active:
             self.error.emit("Stop the bot before changing the managed browser.")
@@ -690,18 +712,17 @@ class ApplicationController(QObject):
         self.log_received.emit(timestamp, record.levelname, message, record.levelno)
         event = getattr(record, FMV_EVENT_ATTRIBUTE, None)
         context = getattr(record, FMV_CONTEXT_ATTRIBUTE, {})
+        if not isinstance(context, dict):
+            context = {}
+        if record.levelno >= logging.ERROR and not event:
+            event = "bot.unhandled_error"
+        if self.activity.record(timestamp, event, context, status_message):
+            self.activity_changed.emit(self.activity)
         updates: dict[str, str] = {}
         if event == "browser.ready":
             updates["browser"] = f"{context.get('browser', 'Browser')} ready"
         elif event == "runtime.ready":
             updates["runtime"] = f"Scene {context.get('scene_id', '—')} ready"
-        elif event in {
-            "bot.idle",
-            "action.confirmed",
-            "interaction.confirmed",
-            "crate.claim_completed",
-        }:
-            updates["last_activity"] = status_message
         elif event == "planner.phase_changed":
             updates["phase"] = str(context.get("phase", "—")).replace("_", " ").title()
         elif record.levelno >= logging.ERROR:

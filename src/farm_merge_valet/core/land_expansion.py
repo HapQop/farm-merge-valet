@@ -76,9 +76,10 @@ class LandExpansionPolicy:
 def plan_land_expansion(
     candidates: tuple[LandExpansionCandidate, ...], policy: LandExpansionPolicy
 ) -> LandExpansionCandidate | None:
-    """Coin areas prefer the cheapest option; gem areas prefer the one
-    furthest south (largest max_row), since several can be unlockable at
-    once and the game's own suggested "next" area favors neither."""
+    """Coin and gem areas both prefer the cheapest option. Among gem areas of
+    equal cost, the one furthest south (largest max_row) wins, since several
+    can be unlockable at once and the game's own suggested "next" area favors
+    neither."""
     eligible = [candidate for candidate in candidates if policy.permits(candidate)]
     coin_candidates = [candidate for candidate in eligible if not candidate.premium]
     if coin_candidates:
@@ -89,8 +90,15 @@ def plan_land_expansion(
     gem_candidates = [candidate for candidate in eligible if candidate.premium]
     if not gem_candidates:
         return None
+    cheapest_gem_cost = min(
+        candidate.cost(ExpansionCurrency.GEMS) or 0 for candidate in gem_candidates
+    )
     return max(
-        gem_candidates,
+        (
+            candidate
+            for candidate in gem_candidates
+            if (candidate.cost(ExpansionCurrency.GEMS) or 0) == cheapest_gem_cost
+        ),
         key=lambda candidate: (
             candidate.max_row if candidate.max_row is not None else -1,
             candidate.area_id,

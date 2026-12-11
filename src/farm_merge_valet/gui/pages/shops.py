@@ -200,6 +200,7 @@ class ShopsPage(CatalogTreePage):
         self.search = self.toolbar.search
         self.expansion_controls = self.toolbar.expansion_controls
         self.page_layout.addWidget(self.toolbar)
+        self.dock_configuration_header(self.configuration_header)
         self.page_layout.addWidget(self.tree, 1)
         self.toolbar.filter_requested.connect(self._filter)
         self._catalog_loaded = False

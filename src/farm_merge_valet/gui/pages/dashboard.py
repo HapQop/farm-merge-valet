@@ -16,9 +16,9 @@ from PySide6.QtWidgets import (
 )
 
 from farm_merge_valet import __version__
+from farm_merge_valet.gui.activity_feed import COUNTER_LABELS, SessionActivity
 from farm_merge_valet.gui.components.action_button import ActionButton
 from farm_merge_valet.gui.components.widgets import (
-    metric_card,
     secondary_button,
     set_styled_property,
 )
@@ -32,6 +32,7 @@ class DashboardPage(AppPage):
     run_requested = Signal()
     pause_requested = Signal()
     overlay_requested = Signal()
+    game_window_toggle_requested = Signal()
     update_notes_requested = Signal()
     update_download_requested = Signal()
     update_skip_requested = Signal()
@@ -64,48 +65,97 @@ class DashboardPage(AppPage):
         self.update_banner.hide()
         content_layout.addWidget(self.update_banner)
 
-        metrics = QGridLayout()
-        metrics.setSpacing(10)
-        self.mode_value = self._metric(metrics, 0, 0, "Mode", "Stopped")
-        self.browser_value = self._metric(metrics, 0, 1, "Browser", "Not checked")
-        self.runtime_value = self._metric(metrics, 1, 0, "Runtime", "Waiting")
-        self.phase_value = self._metric(metrics, 1, 1, "Phase", "—")
-        content_layout.addLayout(metrics)
-
-        activity = QFrame()
-        activity.setObjectName("card")
-        activity_layout = QVBoxLayout(activity)
-        activity_label = QLabel("Last activity")
-        activity_label.setObjectName("metricLabel")
-        self.activity_value = QLabel("No activity yet")
-        self.activity_value.setWordWrap(True)
-        activity_layout.addWidget(activity_label)
-        activity_layout.addWidget(self.activity_value)
-        content_layout.addWidget(activity)
-
-        guidance = QFrame()
-        guidance.setObjectName("card")
-        guidance_layout = QVBoxLayout(guidance)
-        guidance_label = QLabel("Next step")
-        guidance_label.setObjectName("metricLabel")
-        self.guidance_value = QLabel()
-        self.guidance_value.setWordWrap(True)
-        guidance_layout.addWidget(guidance_label)
-        guidance_layout.addWidget(self.guidance_value)
-        content_layout.addWidget(guidance)
-
-        controls = QHBoxLayout()
+        # One main card: state, what the bot is doing, the next step and the controls.
+        hero = QFrame()
+        hero.setObjectName("card")
+        hero_layout = QVBoxLayout(hero)
+        hero_layout.setContentsMargins(20, 16, 20, 16)
+        hero_layout.setSpacing(6)
+        top_row = QHBoxLayout()
+        top_row.setSpacing(10)
+        self.mode_value = QLabel("Stopped")
+        self.mode_value.setObjectName("metricValue")
+        self.mode_value.setAccessibleName("Mode")
+        top_row.addWidget(self.mode_value)
+        top_row.addStretch()
         self.run_button = ActionButton("Start")
         self.pause_button = ActionButton("Pause", secondary=True)
-        self.overlay_button = secondary_button("Show compact overlay")
         self.run_button.clicked.connect(self.run_requested)
         self.pause_button.clicked.connect(self.pause_requested)
+        top_row.addWidget(self.pause_button)
+        top_row.addWidget(self.run_button)
+        hero_layout.addLayout(top_row)
+        self.now_value = QLabel("Бот не запущен")
+        self.now_value.setObjectName("heroNow")
+        self.now_value.setWordWrap(True)
+        self.now_value.setAccessibleName("Что бот делает сейчас")
+        hero_layout.addWidget(self.now_value)
+        self.guidance_value = QLabel()
+        self.guidance_value.setObjectName("pageSubtitle")
+        self.guidance_value.setWordWrap(True)
+        hero_layout.addWidget(self.guidance_value)
+        self.activity_value = QLabel("No activity yet")
+        self.activity_value.setObjectName("pageSubtitle")
+        self.activity_value.setWordWrap(True)
+        self.activity_value.hide()
+        hero_layout.addWidget(self.activity_value)
+        hero_layout.addSpacing(6)
+        divider = QFrame()
+        divider.setFrameShape(QFrame.Shape.HLine)
+        divider.setStyleSheet("color: palette(mid);")
+        hero_layout.addWidget(divider)
+        connection = QHBoxLayout()
+        connection.setSpacing(24)
+        self.browser_value = self._detail(connection, "Browser", "Not checked")
+        self.runtime_value = self._detail(connection, "Runtime", "Waiting")
+        connection.addStretch()
+        hero_layout.addLayout(connection)
+        # The phase is shown in plain words in the "now" line instead.
+        self.phase_value = QLabel("—")
+        content_layout.addWidget(hero)
+
+        # This run's results as one quiet row rather than six boxes.
+        counters_card = QFrame()
+        counters_card.setObjectName("card")
+        counters_layout = QVBoxLayout(counters_card)
+        counters_layout.setContentsMargins(20, 14, 20, 14)
+        counters_layout.setSpacing(8)
+        counters_title = QLabel("За этот запуск")
+        counters_title.setObjectName("metricLabel")
+        counters_layout.addWidget(counters_title)
+        counters = QGridLayout()
+        counters.setHorizontalSpacing(16)
+        counters.setVerticalSpacing(0)
+        self.counter_values: dict[str, QLabel] = {}
+        for column, (key, title) in enumerate(COUNTER_LABELS):
+            value = QLabel("0")
+            value.setObjectName("kpiValue")
+            value.setAccessibleName(title)
+            label = QLabel(title)
+            label.setObjectName("kpiCaption")
+            counters.addWidget(value, 0, column)
+            counters.addWidget(label, 1, column)
+            counters.setColumnStretch(column, 1)
+            self.counter_values[key] = value
+        counters_layout.addLayout(counters)
+        content_layout.addWidget(counters_card)
+
+        hint_row = QHBoxLayout()
+        hint = QLabel("Последние действия и графики — на вкладке «Статистика».")
+        hint.setObjectName("pageSubtitle")
+        hint_row.addWidget(hint)
+        hint_row.addStretch()
+        self.game_window_button = secondary_button("Спрятать окно игры")
+        self.game_window_button.setToolTip(
+            "Убирает окно браузера с игрой за край экрана. Игра продолжает работать "
+            "на полной скорости, в отличие от свёрнутого окна."
+        )
+        self.game_window_button.clicked.connect(self.game_window_toggle_requested)
+        hint_row.addWidget(self.game_window_button)
+        self.overlay_button = secondary_button("Show compact overlay")
         self.overlay_button.clicked.connect(self.overlay_requested)
-        controls.addWidget(self.run_button)
-        controls.addWidget(self.pause_button)
-        controls.addStretch()
-        controls.addWidget(self.overlay_button)
-        content_layout.addLayout(controls)
+        hint_row.addWidget(self.overlay_button)
+        content_layout.addLayout(hint_row)
 
         self.page_layout.addWidget(content)
         self.page_layout.addStretch()
@@ -132,9 +182,17 @@ class DashboardPage(AppPage):
         self.set_status(ApplicationStatus())
 
     @staticmethod
-    def _metric(layout: QGridLayout, row: int, column: int, title: str, value: str) -> QLabel:
-        card, output = metric_card(title, value)
-        layout.addWidget(card, row, column)
+    def _detail(layout: QHBoxLayout, title: str, value: str) -> QLabel:
+        pair = QHBoxLayout()
+        pair.setSpacing(6)
+        label = QLabel(title)
+        label.setObjectName("metricLabel")
+        output = QLabel(value)
+        output.setObjectName("totalsValue")
+        output.setAccessibleName(title)
+        pair.addWidget(label)
+        pair.addWidget(output)
+        layout.addLayout(pair)
         return output
 
     def set_status(self, status: ApplicationStatus) -> None:
@@ -144,6 +202,8 @@ class DashboardPage(AppPage):
         self.runtime_value.setText(status.runtime)
         self.phase_value.setText(status.phase)
         self.activity_value.setText(status.last_activity)
+        # Only show controller messages (errors, 'settings saved'); the default is noise.
+        self.activity_value.setVisible(status.last_activity != ApplicationStatus().last_activity)
         self.guidance_value.setText(self._guidance(status))
         set_styled_property(self.mode_value, "state", status.state.value.casefold())
         active = status.state.active
@@ -157,6 +217,11 @@ class DashboardPage(AppPage):
         )
         self.run_button.set_action(run_label, self._start_stop_hotkey, danger=active)
         self.pause_button.set_action(pause_label, self._pause_hotkey)
+
+    def set_activity(self, activity: SessionActivity) -> None:
+        self.now_value.setText(activity.now)
+        for key, label in self.counter_values.items():
+            label.setText(f"{activity.counters.get(key, 0):,}".replace(",", " "))
 
     @staticmethod
     def _guidance(status: ApplicationStatus) -> str:
@@ -186,6 +251,9 @@ class DashboardPage(AppPage):
         self.release_notes_link.setText(
             "· Loading release notes…" if loading else "· <a href='release-notes'>What's new</a>"
         )
+
+    def set_game_window_hidden(self, hidden: bool) -> None:
+        self.game_window_button.setText("Показать окно игры" if hidden else "Спрятать окно игры")
 
     def set_overlay_visible(self, visible: bool) -> None:
         self.overlay_button.setText("Hide compact overlay" if visible else "Show compact overlay")

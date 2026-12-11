@@ -60,6 +60,18 @@ class FakeRuntime:
         self.storage_bubbles: tuple[StorageBubbleState, ...] = ()
         self.popped_storage_bubbles: list[int] = []
 
+    def skip_free_timer(self):
+        self.free_skips = getattr(self, "free_skips", 0) + 1
+        return getattr(
+            self, "free_skip_result", ActionResult(ActionStatus.REJECTED, "no-free-skip")
+        )
+
+    def claim_discovery_rewards(self):
+        self.discovery_claims = getattr(self, "discovery_claims", 0) + 1
+        return getattr(
+            self, "discovery_result", ActionResult(ActionStatus.REJECTED, "nothing-to-claim")
+        )
+
     def set_cancel_event(self, cancel_event):
         self.cancel_event = cancel_event
 
@@ -167,6 +179,8 @@ def bare_bot() -> Bot:
     bot._blueprint_policy_keys = {"milk": "ingredients/milk"}
     bot._direct_interaction_ids = frozenset({"milk"})
     bot._reward_interaction_ids = frozenset()
+    bot._mergeable_ids = frozenset()
+    bot._crate_backlog = 0
     bot._reward_container_ids = frozenset()
     bot._upgrade_interaction_ids = frozenset()
     bot._shovelable_ids = frozenset()
@@ -1051,7 +1065,10 @@ def test_collectable_currency_tier_can_be_enabled_independently(monkeypatch) -> 
     monkeypatch.setattr(
         bot.config,
         "item_policy_overrides",
-        {"currencies/coin/tier/2": ItemPolicyOverride(interact=True)},
+        {
+            "currencies/coin/tier/1": ItemPolicyOverride(interact=False),
+            "currencies/coin/tier/2": ItemPolicyOverride(interact=True),
+        },
     )
     bot._live_cells = {
         (1, 0): LiveCellState(True, "coin_1", 10, collectable=True),
@@ -1828,3 +1845,29 @@ def test_connection_loss_preserves_pending_interaction_and_global_lease() -> Non
     assert bot._interaction_workflow.pending is not None
     assert bot._actions().active is not None
     assert not bot.submit_merge(action(ItemRef("ingredients", "milk", 1)), health(advancing=True))
+
+
+def test_board_currency_is_merged_in_groups_and_leftovers_are_collected(monkeypatch) -> None:
+    bot = bare_bot()
+    monkeypatch.setattr(
+        bot.config, "item_category_defaults", {"currencies": ItemPolicyOverride(interact=True)}
+    )
+    bot._reward_interaction_ids = frozenset({"coin_1", "coin_6"})
+    bot._mergeable_ids = frozenset({"coin_1"})
+    bot._blueprint_policy_keys = {
+        "coin_1": "currencies/coin/tier/1",
+        "coin_6": "currencies/coin/tier/6",
+    }
+    bot._live_cells = {
+        (column, 0): LiveCellState(True, "coin_1", 10 + column, collectable=True)
+        for column in range(5)
+    }
+    bot._live_cells[(0, 1)] = LiveCellState(True, "coin_6", 30, collectable=True)
+
+    immediate, _, _ = bot._interaction_actions()
+    assert [action.blueprint_id for action in immediate] == ["coin_6"]
+
+    for column in (3, 4):
+        del bot._live_cells[(column, 0)]
+    immediate, _, _ = bot._interaction_actions()
+    assert sorted(action.blueprint_id for action in immediate) == ["coin_1"] * 3 + ["coin_6"]

@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QSizePolicy,
     QTableWidget,
     QTreeWidget,
     QTreeWidgetItem,
@@ -28,6 +29,7 @@ from PySide6.QtWidgets import (
 )
 
 from farm_merge_valet.gui.components.widgets import secondary_button
+from farm_merge_valet.gui.i18n_ru import translate
 
 POLICY_SORT_ROLE = Qt.ItemDataRole.UserRole + 1
 POLICY_SEARCH_ROLE = Qt.ItemDataRole.UserRole + 2
@@ -447,6 +449,9 @@ def policy_cell(widget: QWidget, *, centered: bool = True) -> QWidget:
     return container
 
 
+_BADGE_HORIZONTAL_PADDING = 22
+
+
 def policy_badge(text: str, *, tone: str | None = None) -> QWidget:
     return policy_badges((text,), tone=tone)
 
@@ -458,6 +463,15 @@ def policy_badges(texts: tuple[str, ...], *, tone: str | None = None) -> QWidget
         label.setObjectName("policyBadge")
         if tone is not None:
             label.setProperty("tone", tone)
+        # The interface is translated after the table is built, so reserve room
+        # for the longer of the two texts; otherwise "Бесплатно" is cut off.
+        longest = max(
+            label.fontMetrics().horizontalAdvance(text),
+            label.fontMetrics().horizontalAdvance(translate(text)),
+        )
+        label.setMinimumWidth(longest + _BADGE_HORIZONTAL_PADDING)
+        label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         labels.append(label)
     container = QWidget()
     container.setProperty("policyCell", True)
@@ -465,7 +479,7 @@ def policy_badges(texts: tuple[str, ...], *, tone: str | None = None) -> QWidget
     layout.setContentsMargins(8, 0, 8, 0)
     layout.setSpacing(4)
     for label in labels:
-        layout.addWidget(label)
+        layout.addWidget(label, 0, Qt.AlignmentFlag.AlignVCenter)
     layout.addStretch()
     return container
 

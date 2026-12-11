@@ -62,8 +62,11 @@ _DISCOVER_EXPRESSION = r"""
   while (stage?.parent) stage = stage.parent;
   const layers = stage?.children?.[0]?.children || [];
   const hud = layers.find((layer) => layer?.name === 'hud')?.children?.[0];
-  const eventHud = typeof hud?._returnButtonClicked === 'function' &&
-    hud?._eventEnergyCounter?._eventEnergyItem ? hud : null;
+  // Newer game builds reuse the farm HUD class on event islands (no
+  // _returnButtonClicked); the level display then shows the event level.
+  const eventHud = hud?._eventEnergyCounter?._eventEnergyItem &&
+    (typeof hud?._returnButtonClicked === 'function' ||
+      hud?._levelDisplay?._levelItem?._key === 'time_limited_event_level') ? hud : null;
   const sceneKind = eventHud ? 'event' : visitorScene ? 'visitor' : 'own';
   const trainHandler = gameplaySystems.find((candidate) =>
     candidate?._services === services &&
@@ -326,8 +329,10 @@ def _overlay_context_expression() -> str:
     Boolean(target && overlaySubmissions.get(target)?.has(phase));
   const layerRoot = stage?.children?.[0];
   const popupLayer = layerRoot?.children?.find((child) => child?.name === 'popup');
+  // Toasts never block the board. Swipeable ones (seasonal quest progress) keep
+  // interactive children but hide themselves on a timer.
   const toastPopup = (popup) => typeof popup?.getToastHeight === 'function' &&
-    popup?.interactiveChildren === false;
+    (popup?.interactiveChildren === false || typeof popup?._scheduleAutoHide === 'function');
   // Collect animations temporarily reparent effects and HUD widgets into the popup
   // layer; if the animation is interrupted they stay behind fully transparent.
   const leftoverEffect = (popup) => typeof popup?.close !== 'function' &&
@@ -567,7 +572,12 @@ _HEALTH_EXPRESSION = (
     activePopup?._name === 'PushNotificationOptInPopup' &&
     typeof activePopup._onDismiss === 'function' &&
     typeof activePopup.close === 'function';
+  // The train station popup can carry ticket upsell options; it is the bot's
+  // own farm-visit panel, never an advert to dismiss.
+  const trainStationPopup = Boolean(activePopup) && (activePopup === window.__fmvTrainPopup ||
+    typeof activePopup._onVisitButtonPressed === 'function');
   const promotionalPopup = activePopup && activePopup !== levelUpPopup &&
+    !trainStationPopup &&
     typeof activePopup.close === 'function' && (
       [services?.specialOfferService, services?.recurringConversionService]
         .includes(activePopupService) ||
@@ -756,8 +766,11 @@ _READ_EVENT_EXPRESSION = r"""
     child?.visible !== false && child?.renderable !== false && child?._destroyed !== true);
   const introduction = popup?._name === 'TimeLimitedEventExplanationPopup' &&
     typeof popup.close === 'function' ? popup : null;
-  const eventHud = typeof hud?._returnButtonClicked === 'function' && hud?._eventEnergyCounter
-    ? hud : null;
+  // Newer game builds reuse the farm HUD class on event islands (no
+  // _returnButtonClicked); the level display then shows the event level.
+  const eventHud = hud?._eventEnergyCounter &&
+    (typeof hud?._returnButtonClicked === 'function' ||
+      hud?._levelDisplay?._levelItem?._key === 'time_limited_event_level') ? hud : null;
   const queue = [...(hud?.children || [])];
   let launcher = null;
   for (let visited = 0; queue.length && visited < 500; visited += 1) {
@@ -1284,7 +1297,10 @@ def _dismiss_overlay_expression(scene_id: int | None) -> str:
   const rewardPopup = activePopup && typeof activePopup.close === 'function' && (
     activePopup?.rewardService === services?.rewardService ||
     activePopup?._rewardService === services?.rewardService);
-  const promotionalPopup = activePopup && typeof activePopup.close === 'function' && (
+  const trainStationPopup = Boolean(activePopup) && (activePopup === window.__fmvTrainPopup ||
+    typeof activePopup._onVisitButtonPressed === 'function');
+  const promotionalPopup = activePopup && !trainStationPopup &&
+    typeof activePopup.close === 'function' && (
     [services?.specialOfferService, services?.recurringConversionService]
       .includes(activePopupService) ||
     'upsellPopupOptions' in activePopup || '_upsellPopupOptions' in activePopup);
@@ -1985,4 +2001,134 @@ def _shop_claim_expression(shop_id: str, recipe_id: str, scene_id: int | None) -
       : {{status: 'rejected', detail: String(error?.message || error)}};
   }}
 }})()
+"""
+
+
+# The Discovery Book pays its rewards from the `discovery_tab_data` config; its
+# popup marks the discovery claimed and adds the reward to the inventory. This
+# does the same for every unclaimed discovery whose reward the config lists.
+_DISCOVERY_CLAIM_EXPRESSION = r"""
+(() => {
+  const root = window.__fmvOrdersService?._recipes?._services;
+  const discovery = root?.discovery;
+  const inventory = root?.inventory;
+  const tabs = root?.configService?._configRaw?.discovery_tab_data?.tabs;
+  if (typeof discovery?.getUnclaimedItems !== 'function' ||
+      typeof discovery?.discoveryClaimed !== 'function' ||
+      typeof discovery?.isDiscoveryUnclaimed !== 'function' ||
+      typeof inventory?.addAmount !== 'function' || !Array.isArray(tabs))
+    return {status: 'unavailable', detail: 'discovery-service-not-found'};
+  const rewards = new Map();
+  for (const tab of tabs) {
+    for (const field of tab?.fields ?? []) {
+      for (const object of field?.objects ?? []) {
+        const reward = object?.discoveryReward;
+        if (typeof object?.id === 'string' && typeof reward?.key === 'string' &&
+            Number.isInteger(reward?.amount) && reward.amount > 0)
+          rewards.set(object.id, {key: reward.key, amount: reward.amount});
+      }
+    }
+  }
+  const unclaimed = [...(discovery.getUnclaimedItems() ?? [])];
+  const claimed = [];
+  for (const id of unclaimed) {
+    const reward = rewards.get(id);
+    if (!reward || !discovery.isDiscoveryUnclaimed(id)) continue;
+    discovery.discoveryClaimed({ID: id});
+    if (discovery.isDiscoveryUnclaimed(id)) continue;
+    inventory.addAmount(reward.key, reward.amount, false);
+    try {
+      root.analytics?.source?.claimDiscoveryReward?.(reward.amount, reward.key);
+    } catch (error) {}
+    claimed.push({id, key: reward.key, amount: reward.amount});
+  }
+  if (!claimed.length)
+    return {status: 'rejected', detail: unclaimed.length ? 'no-known-reward' : 'nothing-to-claim'};
+  return {status: 'submitted', detail: JSON.stringify(claimed)};
+})()
+"""
+
+
+# Timer popouts (obstacle clearing, buildings) switch to a "Free" button once the
+# remaining time is short enough; this presses the first one the game offers.
+def _extra_worker_purchase_expression(gem_reserve: int, max_purchased: int) -> str:
+    """Buy one temporary worker through the game's own extra-worker popup.
+
+    The popup is opened only when the crystal balance already covers the price
+    plus the reserve, and its purchase routine runs only after the popup's own
+    affordability check passes. The gem shop is never opened.
+    """
+    return (
+        r"""
+(async (gemReserve, maxPurchased) => {
+  const root = window.__fmvOrdersService?._recipes?._services;
+  const gameWorkers = window.__fmvGameplayServices?.gameWorkers;
+  const inventory = root?.inventory;
+  const layer = root?.navigation?._popupLayer;
+  const roster = gameWorkers?._model?.workers;
+  if (!Array.isArray(roster) || typeof gameWorkers.openExtraWorkerPopup !== 'function' ||
+      typeof inventory?.getAmount !== 'function' || !Array.isArray(layer?._views)) {
+    return {status: 'unavailable', detail: 'worker-shop-unavailable'};
+  }
+  const purchased = () => gameWorkers._model.workers
+    .filter((worker) => worker?._source?.type === 'purchased').length;
+  const before = purchased();
+  if (before >= maxPurchased) return {status: 'rejected', detail: 'extra-worker-active'};
+  if (layer._views.length > 0) return {status: 'rejected', detail: 'popup-open'};
+  let cost = null;
+  try {
+    const alias = {alias: 'extra_worker_config'};
+    await root.assetLoader?.loadJsons?.(alias);
+    cost = root.resource?.getJsonCopy?.(alias)?.extraWorkerCost ?? null;
+  } catch (_error) {
+    cost = null;
+  }
+  const gems = inventory.getAmount('gems');
+  if (cost?.key !== 'gems' || !Number.isInteger(cost.amount) || cost.amount <= 0) {
+    return {status: 'unavailable', detail: 'worker-price-unknown'};
+  }
+  if (!Number.isInteger(gems) || gems - cost.amount < gemReserve) {
+    return {status: 'rejected', detail: 'not-enough-gems'};
+  }
+  await gameWorkers.openExtraWorkerPopup();
+  let popup = null;
+  for (let attempt = 0; attempt < 30 && popup === null; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    popup = layer._views.find((view) => typeof view?._purchaseExtraWorker === 'function' &&
+      typeof view._canAffordExtraWorker === 'function' && view._extraWorkerConfig) ?? null;
+  }
+  if (popup === null) return {status: 'unavailable', detail: 'worker-popup-missing'};
+  const price = popup._extraWorkerConfig.extraWorkerCost;
+  const days = popup._extraWorkerConfig.extraWorkerTime?.days ?? null;
+  if (price?.key !== 'gems' || !Number.isInteger(price.amount) ||
+      inventory.getAmount('gems') - price.amount < gemReserve || !popup._canAffordExtraWorker()) {
+    popup.close?.();
+    return {status: 'rejected', detail: 'not-enough-gems'};
+  }
+  popup._purchaseExtraWorker();
+  popup.close?.();
+  if (purchased() <= before) return {status: 'rejected', detail: 'worker-not-granted'};
+  return {status: 'submitted', detail: JSON.stringify({cost: price.amount, days})};
+})("""
+        + f"{int(gem_reserve)}, {int(max_purchased)})\n"
+    )
+
+
+_FREE_TIMER_SKIP_EXPRESSION = r"""
+(() => {
+  const popouts = window.__fmvGameplayServices?.popout?._popouts;
+  if (!Array.isArray(popouts)) return {status: 'unavailable', detail: 'popout-service-not-found'};
+  const offered = popouts.find((popout) => {
+    const button = popout?._freeButton;
+    return typeof popout?.showFreeButton === 'function' && popout._destroyed !== true &&
+      button?.visible === true && button._destroyed !== true && button._isEnabled !== false &&
+      (button.listeners?.('pointerup')?.length ?? 0) > 0;
+  });
+  if (!offered) return {status: 'rejected', detail: 'no-free-skip'};
+  const label = typeof offered._timer?._label === 'string' ? offered._timer._label : 'timer';
+  const event = {stopPropagation() {}, data: {}, global: {x: 0, y: 0}};
+  offered._freeButton.emit('pointerdown', event);
+  offered._freeButton.emit('pointerup', event);
+  return {status: 'submitted', detail: label};
+})()
 """

@@ -27,8 +27,8 @@ def test_logs_page_replays_filtered_entries_with_severity_colors() -> None:
 
     assert "diagnostic" not in page.view.toPlainText()
     html = page.view.document().toHtml().lower()
-    assert "#d29922" in html
-    assert "#f85149" in html
+    assert "#d4a24c" in html
+    assert "#d9705f" in html
 
     page.apply_log_level("DEBUG")
 

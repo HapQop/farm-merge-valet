@@ -63,6 +63,14 @@ def test_expansion_planning_targets_the_gem_area_furthest_south() -> None:
     assert plan_land_expansion((north, middle, south), policy) == south
 
 
+def test_expansion_planning_targets_the_cheapest_gem_area_before_the_southern_one() -> None:
+    south_expensive = candidate(premium=True, cost=200, area_id="P1", max_row=58)
+    north_cheap = candidate(premium=True, cost=50, area_id="P2", max_row=0)
+    policy = LandExpansionPolicy(True, maximum_coin_cost=0, maximum_gem_cost=500)
+
+    assert plan_land_expansion((south_expensive, north_cheap), policy) == north_cheap
+
+
 def test_expansion_policy_requires_a_known_balance_and_preserves_the_reserve() -> None:
     policy = LandExpansionPolicy(
         True,

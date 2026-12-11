@@ -66,6 +66,7 @@ class BrowserPage(ConfigFormPage):
         self.configuration_header.reset_requested.connect(self.reset_requested)
         self.saved_label = self.configuration_header.status_label
         self.page_layout.addWidget(self.configuration_header)
+        self.dock_configuration_header(self.configuration_header)
 
         sections = scrollable_sections(self.page_layout)
 

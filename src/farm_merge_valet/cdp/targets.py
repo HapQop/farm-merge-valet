@@ -65,7 +65,7 @@ REQUIRED_BACKGROUND_FLAGS = (
     "--disable-renderer-backgrounding",
     "--disable-backgrounding-occluded-windows",
 )
-_VERSION_PAGE_TIMEOUT = 2.0
+_VERSION_PAGE_TIMEOUT = 5.0
 _VERSION_PAGE_POLL_INTERVAL = 0.1
 
 
@@ -160,6 +160,26 @@ def _command_line_has_switch(command_line: str, switch: str) -> bool:
     return re.search(rf"(?<!\S){re.escape(switch)}(?:=\S+)?(?=\s|$)", command_line) is not None
 
 
+# The row labels of chrome://version are localized ("Командная строка" in a
+# Russian browser), but the value cells keep stable element ids in every
+# language. Read those ids and emit English "Label\tvalue" lines for
+# _parse_version_page, falling back to the page text when the ids are absent.
+_VERSION_PAGE_EXPRESSION = r"""(() => {
+  const fields = [
+    ['Command Line', document.getElementById('command_line')],
+    ['Executable Path', document.getElementById('executable_path')],
+    ['Profile Path', document.getElementById('profile_path')],
+  ];
+  const lines = fields
+    .filter(([, element]) => element?.innerText)
+    .map(([label, element]) => label + '\t' + element.innerText.trim());
+  return lines.length ? lines.join('\n') : (document.body?.innerText || '');
+})()"""
+
+
+_VERSION_PAGE_CACHE: dict[str, dict[str, str]] = {}
+
+
 def _parse_version_page(text: str) -> dict[str, str]:
     values: dict[str, str] = {}
     for line in text.splitlines():
@@ -175,7 +195,9 @@ def _version_page_metadata(browser_ws: str, *, cancel_event: Event | None = None
             created = _command_target(
                 browser_ws,
                 "Target.createTarget",
-                {"url": url, "background": True, "hidden": True},
+                # Not "hidden": Chrome 158 rejects page connections to hidden
+                # targets with HTTP 500, so the page could never be read.
+                {"url": url, "background": True},
                 cancel_event=cancel_event,
             )
         except CdpCancelledError:
@@ -199,7 +221,7 @@ def _version_page_metadata(browser_ws: str, *, cancel_event: Event | None = None
                         ws_url,
                         "Runtime.evaluate",
                         {
-                            "expression": "document.body?.innerText || ''",
+                            "expression": _VERSION_PAGE_EXPRESSION,
                             "returnByValue": True,
                         },
                         cancel_event=cancel_event,
@@ -209,7 +231,11 @@ def _version_page_metadata(browser_ws: str, *, cancel_event: Event | None = None
                 except CdpConnectionError:
                     result = {}
                 value = result.get("result", {}).get("value")
-                if isinstance(value, str) and (metadata := _parse_version_page(value)):
+                metadata = _parse_version_page(value) if isinstance(value, str) else {}
+                # The page fills its rows asynchronously; a partial read (command
+                # line without the executable path) would make the bot treat its
+                # own browser as unowned, so keep polling until both are present.
+                if metadata.get("Command Line") and metadata.get("Executable Path"):
                     return metadata
                 time.sleep(_VERSION_PAGE_POLL_INTERVAL)
         finally:
@@ -253,7 +279,14 @@ def read_browser_metadata(port: int, *, cancel_event: Event | None = None) -> di
 
     page_metadata: dict[str, str] = {}
     if arguments is None:
-        page_metadata = _version_page_metadata(browser_ws, cancel_event=cancel_event)
+        # Reading chrome://version opens a background tab that flashes on screen.
+        # The browser WebSocket URL is unique to one browser launch, so the
+        # command line it reports cannot change until the browser restarts.
+        page_metadata = _VERSION_PAGE_CACHE.get(browser_ws) or {}
+        if not page_metadata:
+            page_metadata = _version_page_metadata(browser_ws, cancel_event=cancel_event)
+            _VERSION_PAGE_CACHE.clear()
+            _VERSION_PAGE_CACHE[browser_ws] = page_metadata
     command_line = (
         subprocess.list2cmdline(arguments)
         if arguments is not None
@@ -277,6 +310,112 @@ def close_browser(port: int) -> None:
     if not isinstance(ws_url, str):
         raise CdpConnectionError("Browser did not expose its DevTools target.")
     _command_target(_normalize_local_ws_url(ws_url), "Browser.close")
+
+
+# Far enough left to clear any monitor arrangement; Windows accepts +-32000.
+_OFF_SCREEN_LEFT = -20000
+_hidden_window_bounds: dict[int, dict[str, Any]] = {}
+
+
+def _window_is_off_screen(bounds: dict[str, Any]) -> bool:
+    left = bounds.get("left")
+    return isinstance(left, int) and left <= _OFF_SCREEN_LEFT // 2
+
+
+def toggle_game_window(port: int, page_title: str | None = None) -> bool:
+    """Hide the game window if it is on screen, otherwise bring it back.
+
+    Decides from where the window actually is, so it stays right after the
+    bot app was restarted while the window was hidden. Returns hidden-ness.
+    """
+    _browser_ws, _window_id, bounds = _game_window(port, page_title)
+    return set_game_window_hidden(port, not _window_is_off_screen(bounds), page_title)
+
+
+def show_hidden_game_window(port: int, page_title: str | None = None) -> bool:
+    """Bring a hidden game window back; returns whether it had to move.
+
+    Called before the browser closes, because Chrome saves the window position
+    on exit and would otherwise reopen nearly off-screen next time.
+    """
+    _browser_ws, _window_id, bounds = _game_window(port, page_title)
+    if not _window_is_off_screen(bounds):
+        return False
+    set_game_window_hidden(port, False, page_title)
+    return True
+
+
+def _game_window(port: int, page_title: str | None) -> tuple[str, int, dict[str, Any]]:
+    version = _load_json_endpoint(port, "/json/version")
+    ws_url = version.get("webSocketDebuggerUrl") if isinstance(version, dict) else None
+    if not isinstance(ws_url, str):
+        raise CdpConnectionError("Browser did not expose its DevTools target.")
+    browser_ws = _normalize_local_ws_url(ws_url)
+    targets = _load_targets(port)
+    discovered = discover_game_targets(targets, page_title)
+    page_id = discovered[0].page_target_id if discovered else None
+    if page_id is None:
+        page_id = next(
+            (
+                target["id"]
+                for target in targets
+                if target.get("type") == "page" and isinstance(target.get("id"), str)
+            ),
+            None,
+        )
+    if page_id is None:
+        raise CdpConnectionError("The browser has no open page to hide or show.")
+    window = _command_target(browser_ws, "Browser.getWindowForTarget", {"targetId": page_id})
+    window_id = window.get("windowId")
+    bounds = window.get("bounds")
+    if not isinstance(window_id, int) or not isinstance(bounds, dict):
+        raise CdpConnectionError("The browser did not report its window position.")
+    return browser_ws, window_id, bounds
+
+
+def set_game_window_hidden(port: int, hidden: bool, page_title: str | None = None) -> bool:
+    """Move the game's browser window off-screen, or put it back where it was.
+
+    A minimized window is treated as hidden by the browser and drops to about
+    one frame a second, which the bot reads as a frozen game. An off-screen
+    window stays "visible" (with the occluded-window flag the bot launches
+    with), so the game keeps running at full speed while out of the user's way.
+    Returns whether the window is now hidden.
+    """
+    browser_ws, window_id, bounds = _game_window(port, page_title)
+
+    def apply(new_bounds: dict[str, Any]) -> None:
+        _command_target(
+            browser_ws, "Browser.setWindowBounds", {"windowId": window_id, "bounds": new_bounds}
+        )
+
+    if hidden:
+        if window_id not in _hidden_window_bounds and not _window_is_off_screen(bounds):
+            _hidden_window_bounds[window_id] = dict(bounds)
+        if bounds.get("windowState") != "normal":
+            apply({"windowState": "normal"})
+        width = bounds.get("width") if isinstance(bounds.get("width"), int) else 1280
+        height = bounds.get("height") if isinstance(bounds.get("height"), int) else 900
+        apply({"left": _OFF_SCREEN_LEFT, "top": 0, "width": width, "height": height})
+        return True
+    previous = _hidden_window_bounds.pop(window_id, None) or {
+        "left": 0,
+        "top": 0,
+        "windowState": "maximized",
+    }
+    if bounds.get("windowState") != "normal":
+        apply({"windowState": "normal"})
+    apply(
+        {
+            key: previous[key]
+            for key in ("left", "top", "width", "height")
+            if isinstance(previous.get(key), int)
+        }
+        or {"left": 0, "top": 0}
+    )
+    if previous.get("windowState") in {"maximized", "fullscreen"}:
+        apply({"windowState": previous["windowState"]})
+    return False
 
 
 def open_browser_page(port: int, url: str) -> None:

@@ -11,9 +11,12 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QFrame,
     QGroupBox,
+    QHBoxLayout,
     QLabel,
     QLayout,
+    QPushButton,
     QScrollArea,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -40,10 +43,24 @@ class ConfigEdit:
 def settings_section(title: str) -> tuple[QGroupBox, QFormLayout]:
     section = QGroupBox(title)
     form = QFormLayout(section)
-    form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
-    form.setContentsMargins(14, 18, 14, 14)
-    form.setSpacing(10)
+    form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+    form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+    form.setContentsMargins(16, 16, 16, 14)
+    form.setHorizontalSpacing(28)
+    form.setVerticalSpacing(12)
     return section, form
+
+
+def _let_wrapped_text_fill_row(field: QWidget | QLayout) -> None:
+    """Give wrapping text the whole row so it is not squeezed and clipped.
+
+    Settings forms only stretch expanding fields; a word-wrapped label kept at
+    its preferred width wraps early and loses the lines that no longer fit.
+    """
+    if isinstance(field, QLabel) and field.wordWrap():
+        policy = field.sizePolicy()
+        policy.setHorizontalPolicy(QSizePolicy.Policy.Expanding)
+        field.setSizePolicy(policy)
 
 
 def disclosure_section(
@@ -82,12 +99,38 @@ class AppPage(QWidget):
         self.page_layout.setSpacing(12)
         heading = QLabel(title)
         heading.setObjectName("pageTitle")
-        self.page_layout.addWidget(heading)
+        self.title_row = QHBoxLayout()
+        self.title_row.setContentsMargins(0, 0, 0, 0)
+        self.title_row.addWidget(heading)
+        self.title_row.addStretch()
+        self.page_layout.addLayout(self.title_row)
         if subtitle:
             description = QLabel(subtitle)
             description.setObjectName("pageSubtitle")
             description.setWordWrap(True)
             self.page_layout.addWidget(description)
+
+    def dock_configuration_header(self, header: QWidget) -> None:
+        """Move the save status and reset buttons up beside the page title.
+
+        Saves the separate status row every configuration page used to spend.
+        """
+        source = header.layout()
+        if source is None:
+            return
+        widgets = []
+        for index in range(source.count()):
+            layout_item = source.itemAt(index)
+            if layout_item is not None and layout_item.widget() is not None:
+                widgets.append(layout_item.widget())
+        status = getattr(header, "status_label", None)
+        if status is not None:
+            self.title_row.addWidget(status, 0, Qt.AlignmentFlag.AlignVCenter)
+            self.title_row.addSpacing(8)
+        for widget in widgets:
+            if isinstance(widget, QPushButton):
+                self.title_row.addWidget(widget, 0, Qt.AlignmentFlag.AlignVCenter)
+        header.hide()
 
 
 class CatalogTreePage(AppPage):
@@ -156,7 +199,7 @@ class ConfigFormPage(AppPage):
         subtitle: str,
         config: AppConfig,
         *,
-        form_label_width: int = 210,
+        form_label_width: int = 340,
     ) -> None:
         super().__init__(title, subtitle)
         self._config = config
@@ -180,6 +223,7 @@ class ConfigFormPage(AppPage):
         label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         if isinstance(field, QWidget):
             label.setBuddy(field)
+        _let_wrapped_text_fill_row(field)
         form.addRow(label, field)
         return label
 

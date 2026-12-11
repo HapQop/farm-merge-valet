@@ -443,7 +443,7 @@ def test_dismiss_pogo_inactivity_prompt_uses_exact_sdk_dialog(monkeypatch) -> No
     assert "button.click()" in str(commands[-1][2]["expression"])
 
 
-def test_version_page_metadata_uses_hidden_target(monkeypatch) -> None:
+def test_version_page_metadata_uses_background_target(monkeypatch) -> None:
     commands: list[tuple[str, str, dict[str, object] | None]] = []
 
     def command(ws_url, method, params=None, **_kwargs):
@@ -466,12 +466,40 @@ def test_version_page_metadata_uses_hidden_target(monkeypatch) -> None:
     metadata = _version_page_metadata("ws://127.0.0.1:9222/devtools/browser/id")
 
     assert metadata["Executable Path"] == "C:\\Chrome\\chrome.exe"
+    # Chrome 158 refuses page connections to hidden targets (HTTP 500).
     assert commands[0][2] == {
         "url": "chrome://version/",
         "background": True,
-        "hidden": True,
     }
     assert commands[1][0] == "ws://127.0.0.1:9222/devtools/page/version-target"
+
+
+def test_version_page_metadata_reads_fields_by_element_id(monkeypatch) -> None:
+    """A localized chrome://version (e.g. Russian) has translated row labels."""
+    expressions: list[str] = []
+
+    def command(_ws_url, method, params=None, **_kwargs):
+        if method == "Target.createTarget":
+            return {"targetId": "version-target"}
+        if method == "Runtime.evaluate":
+            expressions.append(params["expression"])
+            return {
+                "result": {
+                    "value": "Command Line\tchrome.exe --remote-debugging-port=9222\n"
+                    "Executable Path\tC:\\Chrome\\chrome.exe\n"
+                    "Profile Path\tC:\\Profile\\Default"
+                }
+            }
+        return {}
+
+    monkeypatch.setattr("farm_merge_valet.cdp.targets._command_target", command)
+    monkeypatch.setattr("farm_merge_valet.cdp.targets.time.sleep", lambda _seconds: None)
+
+    metadata = _version_page_metadata("ws://127.0.0.1:9222/devtools/browser/id")
+
+    assert metadata["Command Line"] == "chrome.exe --remote-debugging-port=9222"
+    for element_id in ("command_line", "executable_path", "profile_path"):
+        assert f"getElementById('{element_id}')" in expressions[0]
 
 
 def test_local_websocket_urls_use_numeric_loopback() -> None:
@@ -881,8 +909,50 @@ def test_browser_metadata_uses_version_page_without_enable_automation(monkeypatc
     assert metadata["profile_path"] == "C:\\Profile\\Default"
 
 
+def test_browser_metadata_reads_the_version_page_once_per_browser_session(monkeypatch) -> None:
+    """Each version-page read briefly flashes a chrome://version tab; do it once."""
+    browser_ws = {"value": "ws://127.0.0.1:9222/devtools/browser/session-a"}
+    page_reads: list[str] = []
+    monkeypatch.setattr(
+        "farm_merge_valet.cdp.targets._load_json_endpoint",
+        lambda *_args, **_kwargs: {
+            "Browser": "Chrome/158",
+            "webSocketDebuggerUrl": browser_ws["value"],
+        },
+    )
+    monkeypatch.setattr(
+        "farm_merge_valet.cdp.targets._command_target",
+        lambda *_, **__: (_ for _ in ()).throw(CdpConnectionError("not enabled")),
+    )
+
+    def version_page(ws, **_kwargs):
+        page_reads.append(ws)
+        return {"Executable Path": "C:\\Chrome\\chrome.exe"}
+
+    monkeypatch.setattr("farm_merge_valet.cdp.targets._version_page_metadata", version_page)
+
+    read_browser_metadata(9222)
+    read_browser_metadata(9222)
+    browser_ws["value"] = "ws://127.0.0.1:9222/devtools/browser/session-b"
+    read_browser_metadata(9222)
+
+    assert page_reads == [
+        "ws://127.0.0.1:9222/devtools/browser/session-a",
+        "ws://127.0.0.1:9222/devtools/browser/session-b",
+    ]
+
+
 def test_version_page_metadata_waits_for_page_content(monkeypatch) -> None:
-    evaluations = iter(("", "Command Line\tchrome.exe --remote-debugging-port=9222"))
+    # chrome://version fills its rows asynchronously: the command line can be
+    # present while the executable path is still empty.
+    evaluations = iter(
+        (
+            "",
+            "Command Line\tchrome.exe --remote-debugging-port=9222",
+            "Command Line\tchrome.exe --remote-debugging-port=9222\n"
+            "Executable Path\tC:\\Chrome\\chrome.exe",
+        )
+    )
     closed_targets: list[str] = []
 
     def command(_ws_url, method, params=None, **_kwargs):
@@ -900,6 +970,7 @@ def test_version_page_metadata_waits_for_page_content(monkeypatch) -> None:
     metadata = _version_page_metadata("ws://127.0.0.1:9222/devtools/browser/id")
 
     assert metadata["Command Line"] == "chrome.exe --remote-debugging-port=9222"
+    assert metadata["Executable Path"] == "C:\\Chrome\\chrome.exe"
     assert closed_targets == ["version-page"]
 
 
@@ -913,7 +984,12 @@ def test_version_page_metadata_tries_next_browser_url(monkeypatch) -> None:
                 raise CdpConnectionError("unsupported URL")
             return {"targetId": "version-page"}
         if method == "Runtime.evaluate":
-            return {"result": {"value": "Executable Path\tC:\\Edge\\msedge.exe"}}
+            return {
+                "result": {
+                    "value": "Command Line\tmsedge.exe --remote-debugging-port=9222\n"
+                    "Executable Path\tC:\\Edge\\msedge.exe"
+                }
+            }
         return {}
 
     monkeypatch.setattr("farm_merge_valet.cdp.targets._command_target", command)

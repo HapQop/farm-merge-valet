@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import random
 import time
@@ -15,6 +16,8 @@ from typing import Literal
 from farm_merge_valet.automation.action_control import ActionCoordinator, OperationKind
 from farm_merge_valet.automation.arbiter import WorkflowArbiter
 from farm_merge_valet.automation.board_space import (
+    CRATE_PRESSURE_BACKLOG,
+    CRATE_PRESSURE_EMPTY_CELLS,
     BoardSpaceAssessment,
     BoardSpaceRequest,
     BoardSpaceStatus,
@@ -83,6 +86,7 @@ from farm_merge_valet.core.obstacles import (
     WorkerState,
     obstacle_priority,
     plan_obstacle_clear,
+    workers_are_short,
 )
 from farm_merge_valet.core.shops import (
     ShopAction,
@@ -100,6 +104,13 @@ _RUNTIME_STARTUP_GRACE_SECONDS = 30.0
 _CONNECTION_LOSS_GRACE_SECONDS = 60.0
 _BOARD_UNAVAILABLE_GRACE_SECONDS = 300.0
 _UNSUPPORTED_OVERLAY_WARNING_SECONDS = 120.0
+_EVENT_LINGER_SECONDS = 90.0
+_FREE_SKIP_CHECK_SECONDS = 3.0
+_FREE_SKIP_SETTLE_SECONDS = 2.0
+_DISCOVERY_CHECK_SECONDS = 60.0
+# How long workers must stay short before a crystal purchase is considered.
+_WORKER_SHORTAGE_SECONDS = 180.0
+_EXTRA_WORKER_CHECK_SECONDS = 600.0
 
 
 class Bot:
@@ -128,6 +139,7 @@ class Bot:
         self._blueprint_policy_keys: dict[str, str] = {}
         self._direct_interaction_ids: frozenset[str] = frozenset()
         self._reward_interaction_ids: frozenset[str] = frozenset()
+        self._mergeable_ids: frozenset[str] = frozenset()
         self._reward_container_ids: frozenset[str] = frozenset()
         self._upgrade_interaction_ids: frozenset[str] = frozenset()
         self._clearable_ids: frozenset[str] = frozenset()
@@ -142,6 +154,16 @@ class Bot:
         self._event_state: EventState | None = None
         self._pending_event_action: tuple[str, str, str | None, float] | None = None
         self._last_event_visit_at: float | None = None
+        self._next_free_skip_check_at = 0.0
+        self._crate_backlog = 0
+        self._next_discovery_check_at = 0.0
+        # When the next obstacle first had to wait only for a free worker.
+        self._worker_shortage_since: float | None = None
+        self._next_extra_worker_check_at = 0.0
+        # Island obstacles being worked on, and since when that set last changed.
+        self._event_linger: tuple[frozenset[tuple[GridCoord, int]], float] | None = None
+        # Energy left when the bot last came home from the island with nothing to do.
+        self._event_idle_return_energy: int | None = None
         self._workers: WorkerState | None = None
         self._storage_bubbles: tuple[StorageBubbleState, ...] | None = None
         self._shop_orders: tuple[ShopOrder, ...] | None = None
@@ -367,6 +389,9 @@ class Bot:
             }
             self._direct_interaction_ids = catalog.direct_interaction_ids
             self._reward_interaction_ids = catalog.reward_interaction_ids
+            self._mergeable_ids = frozenset(
+                game_id for game_id, item in catalog.items.items() if item.mergeable
+            )
             self._reward_container_ids = catalog.reward_container_ids
             self._upgrade_interaction_ids = catalog.upgrade_interaction_ids
             self._clearable_ids = catalog.clearable_ids
@@ -769,10 +794,20 @@ class Bot:
             )
         ]
 
+    def _crate_pressure(self, empty_cells: int) -> bool:
+        return (
+            self.config.auto_claim_supply_crates
+            and self._crate_backlog >= CRATE_PRESSURE_BACKLOG
+            and empty_cells <= CRATE_PRESSURE_EMPTY_CELLS
+        )
+
     def _assess_board_space(self, required_empty_cells: int | None = None) -> BoardSpaceAssessment:
         empty_cells = len(self.board.find_empty())
-        need_space = empty_cells == 0 or (
-            required_empty_cells is not None and empty_cells < required_empty_cells
+        crate_pressure = self._crate_pressure(empty_cells)
+        need_space = (
+            empty_cells == 0
+            or crate_pressure
+            or (required_empty_cells is not None and empty_cells < required_empty_cells)
         )
         merge_actions = self._merge_actions_for_policy()
         if need_space:
@@ -788,6 +823,7 @@ class Bot:
             empty_cells=empty_cells,
             reserve=self.config.merge_empty_cell_reserve,
             merge_actions=tuple(merge_actions),
+            crate_pressure=crate_pressure,
         )
 
     def _action_signature(self, action: MergeAction) -> tuple[tuple[GridCoord, Cell | None], ...]:
@@ -942,12 +978,23 @@ class Bot:
                     candidate.coord == self._obstacle_focus[0] for candidate in matching
                 ):
                     self._obstacle_focus = None
+        energy = self._energy
+        workers = self._workers
+        if workers_are_short(
+            prioritized,
+            energy,
+            workers,
+            self.config.minimum_energy_reserve,
+            self.config.obstacle_priority_focus,
+        ):
+            if self._worker_shortage_since is None:
+                self._worker_shortage_since = self._now()
+        else:
+            self._worker_shortage_since = None
         focused = self._focused_obstacle(prioritized)
         if focused is None:
             return None
 
-        energy = self._energy
-        workers = self._workers
         if not focused.state.clearing:
             return plan_obstacle_clear(
                 [focused],
@@ -1021,6 +1068,9 @@ class Bot:
         depleted: list[InteractionAction] = []
         ready: list[InteractionAction] = []
         removable: list[tuple[InteractionAction, LiveCellState]] = []
+        board_counts = Counter(
+            state.blueprint_id for state in self._live_cells.values() if state.blueprint_id
+        )
         for coord, state in sorted(self._live_cells.items()):
             if state.blueprint_id is None:
                 continue
@@ -1110,6 +1160,15 @@ class Bot:
                 )
                 continue
             if state.collectable and state.blueprint_id in self._reward_interaction_ids:
+                # Coins, gems and energy are worth more merged; collect the ones
+                # that cannot merge right now or have reached their top tier.
+                merge_group = 5 if policy.prefer_merge_five else 3
+                if (
+                    policy.merge
+                    and state.blueprint_id in self._mergeable_ids
+                    and board_counts[state.blueprint_id] >= merge_group
+                ):
+                    continue
                 immediate.append(
                     InteractionAction(
                         InteractionTargetKind.REWARD,
@@ -1648,6 +1707,8 @@ class Bot:
                 if self.config.event_automation_enabled_for(reward.event_key):
                     self._claim_event_reward(reward)
                     return
+        if not health.scene_transition_active and self._step_free_rewards(health):
+            return
         event_state = snapshot.event
         if on_event_map and event_state is not None and event_state.can_explore:
             self._submit_event_action("explore", event_state)
@@ -1881,6 +1942,93 @@ class Bot:
         self._report_wait(result.detail or f"event {kind} unavailable")
         return False
 
+    def _step_free_rewards(self, health: RuntimeHealth) -> bool:
+        """Press a free timer skip the game offers, and claim Discovery Book rewards."""
+        now = self._now()
+        if self.config.auto_skip_free_timers and now >= self._next_free_skip_check_at:
+            self._next_free_skip_check_at = now + _FREE_SKIP_CHECK_SECONDS
+            result = self.runtime.skip_free_timer()
+            if result.submitted:
+                # Give the game a moment to finish the timer before looking again.
+                self._next_free_skip_check_at = now + _FREE_SKIP_SETTLE_SECONDS
+                log_event(
+                    logger,
+                    logging.INFO,
+                    "timer.free_skip",
+                    "Skipped a timer for free (%s).",
+                    result.detail or "timer",
+                    timer_label=result.detail,
+                )
+                return True
+        if (
+            self.config.auto_claim_discovery_rewards
+            and health.farm_scene is FarmSceneKind.OWN
+            and now >= self._next_discovery_check_at
+        ):
+            self._next_discovery_check_at = now + _DISCOVERY_CHECK_SECONDS
+            result = self.runtime.claim_discovery_rewards()
+            if result.submitted:
+                try:
+                    claimed = json.loads(result.detail or "[]")
+                except ValueError:
+                    claimed = []
+                totals: dict[str, int] = {}
+                for entry in claimed if isinstance(claimed, list) else []:
+                    if isinstance(entry, dict) and isinstance(entry.get("amount"), int):
+                        key = str(entry.get("key"))
+                        totals[key] = totals.get(key, 0) + entry["amount"]
+                log_event(
+                    logger,
+                    logging.INFO,
+                    "discovery.rewards_claimed",
+                    "Claimed %d Discovery Book reward(s): %s.",
+                    len(claimed) if isinstance(claimed, list) else 0,
+                    ", ".join(f"{key} ×{amount}" for key, amount in totals.items()) or "-",
+                    claimed_count=len(claimed) if isinstance(claimed, list) else 0,
+                    gems=totals.get("gems", 0),
+                    rewards=totals,
+                )
+                return True
+        return self._buy_extra_worker_if_short(health, now)
+
+    def _buy_extra_worker_if_short(self, health: RuntimeHealth, now: float) -> bool:
+        """Buy a temporary worker for crystals once workers stay short for a while."""
+        shortage_since = self._worker_shortage_since
+        if (
+            not self.config.auto_buy_extra_worker
+            or health.farm_scene is not FarmSceneKind.OWN
+            or shortage_since is None
+            or now - shortage_since < _WORKER_SHORTAGE_SECONDS
+            or now < self._next_extra_worker_check_at
+        ):
+            return False
+        self._next_extra_worker_check_at = now + _EXTRA_WORKER_CHECK_SECONDS
+        result = self.runtime.buy_extra_worker(
+            self.config.extra_worker_gem_reserve,
+            self.config.extra_worker_max_purchased,
+        )
+        if not result.submitted:
+            logger.debug("Extra worker not bought: %s", result.detail or result.status)
+            return False
+        try:
+            details = json.loads(result.detail or "{}")
+        except ValueError:
+            details = {}
+        cost = details.get("cost") if isinstance(details, dict) else None
+        days = details.get("days") if isinstance(details, dict) else None
+        self._worker_shortage_since = None
+        log_event(
+            logger,
+            logging.INFO,
+            "workers.extra_purchased",
+            "Bought an extra worker for %s crystals (%s days).",
+            cost if isinstance(cost, int) else "?",
+            days if isinstance(days, int) else "?",
+            gems=cost if isinstance(cost, int) else None,
+            days=days if isinstance(days, int) else None,
+        )
+        return True
+
     def _claim_event_reward(self, reward: EventRewardState) -> bool:
         key = ("reward", reward.event_key, reward.track, reward.level)
         if not self._actions().begin(OperationKind.EVENT, key, self._now()):
@@ -2016,7 +2164,13 @@ class Bot:
             and event.current
             and self.config.event_automation_enabled_for(event.key)
         ):
+            if self._event_work_pending(now):
+                self._report_wait("island workers are still clearing")
+                self._next_loop_delay = max(self.config.loop_interval, 1.0)
+                return
             if self._submit_event_action("return", event):
+                self._event_linger = None
+                self._event_idle_return_energy = event.energy
                 return
         if (
             event is not None
@@ -2024,9 +2178,13 @@ class Bot:
             and event.can_enter
             and self.config.event_automation_enabled_for(event.key)
         ):
+            # Going back with the same energy that left nothing to do only bounces
+            # between the maps; wait for energy to grow or for the periodic check.
+            returned_energy = self._event_idle_return_energy
             energy_ready = (
                 event.energy is not None
                 and event.energy >= self.config.event_visit_energy_threshold
+                and (returned_energy is None or event.energy > returned_energy)
             )
             energy_check = not energy_ready and self._event_energy_check_due(now)
             if (energy_ready or energy_check) and self._submit_event_action(
@@ -2046,6 +2204,25 @@ class Bot:
             )
             self._idle_active = True
             self._last_idle_log_at = now
+
+    def _event_work_pending(self, now: float) -> bool:
+        """Whether an island worker is still clearing an obstacle whose loot is due.
+
+        Leaving then wastes the trip: the loot and the next clear become available
+        seconds later. The wait ends if nothing changes for _EVENT_LINGER_SECONDS.
+        """
+        clearing = frozenset(
+            (coord, state.obstacle.stages_remaining)
+            for coord, state in self._live_cells.items()
+            if state.obstacle is not None and state.obstacle.clearing
+        )
+        if not clearing:
+            self._event_linger = None
+            return False
+        if self._event_linger is None or self._event_linger[0] != clearing:
+            self._event_linger = (clearing, now)
+            return True
+        return now - self._event_linger[1] < _EVENT_LINGER_SECONDS
 
     def _event_energy_check_due(self, now: float) -> bool:
         # A freshly loaded game page keeps showing its saved event energy and does not

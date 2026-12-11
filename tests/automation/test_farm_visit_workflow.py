@@ -130,6 +130,18 @@ class PlanningRuntime:
         self.tickets = tickets
         self.calls: list[str] = []
 
+    def skip_free_timer(self):
+        self.free_skips = getattr(self, "free_skips", 0) + 1
+        return getattr(
+            self, "free_skip_result", ActionResult(ActionStatus.REJECTED, "no-free-skip")
+        )
+
+    def claim_discovery_rewards(self):
+        self.discovery_claims = getattr(self, "discovery_claims", 0) + 1
+        return getattr(
+            self, "discovery_result", ActionResult(ActionStatus.REJECTED, "nothing-to-claim")
+        )
+
     def set_cancel_event(self, _cancel_event) -> None:
         pass
 

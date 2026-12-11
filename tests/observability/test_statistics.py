@@ -104,3 +104,31 @@ def test_statistics_include_elapsed_active_state_without_persisting_it(
     assert snapshot.total("duration.seconds") == 5
     assert service.query("session").total("duration.seconds") == 5
     service.close()
+
+
+def test_statistics_book_waiting_time_per_reason_and_split_trend_by_type(tmp_path) -> None:
+    service = StatisticsService(tmp_path / "statistics.sqlite3")
+    service.start_session(1000.0)
+    service.record("action.confirmed", {"effect": "merge"}, logging.DEBUG, 1001.0)
+    service.record("crate.claim_completed", {"spawned": 7}, logging.INFO, 1001.5)
+    service.record("bot.waiting", {"reason": "promotional-popup"}, logging.DEBUG, 1002.0)
+    service.record("bot.waiting", {"reason": "farm visit open"}, logging.DEBUG, 1005.0)
+    service.record("interaction.confirmed", {"interaction_kind": "producer"}, logging.DEBUG, 1035.0)
+    service.end_session(1036.0)
+
+    snapshot = service.query("session")
+
+    waits = {
+        dict(row.dimensions)["reason"]: row.value
+        for row in snapshot.rows
+        if row.metric == "wait.seconds"
+    }
+    assert waits == {"promotional-popup": 3, "farm visit open": 30}
+    series: dict[str, float] = {}
+    for bucket in snapshot.trend:
+        for key, value in bucket.series:
+            series[key] = series.get(key, 0.0) + value
+    assert series["merge"] == 1
+    assert series["crates"] == 7
+    assert series["harvest"] == 1
+    service.close()

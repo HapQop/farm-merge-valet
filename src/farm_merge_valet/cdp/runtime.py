@@ -50,7 +50,9 @@ from farm_merge_valet.cdp.portal_lifecycle import maintain_portal_session
 from farm_merge_valet.cdp.scripts import (
     _BOARD_ARMED_EXPRESSION,
     _DISCOVER_EXPRESSION,
+    _DISCOVERY_CLAIM_EXPRESSION,
     _DISCOVERY_DIAGNOSTICS_EXPRESSION,
+    _FREE_TIMER_SKIP_EXPRESSION,
     _HEALTH_EXPRESSION,
     _HEARTBEAT_EXPRESSION,
     _READ_SHOP_ORDERS_EXPRESSION,
@@ -62,6 +64,7 @@ from farm_merge_valet.cdp.scripts import (
     _drop_expression,
     _event_action_expression,
     _event_reward_claim_expression,
+    _extra_worker_purchase_expression,
     _farm_visit_action_expression,
     _interaction_expression,
     _removal_expression,
@@ -988,6 +991,24 @@ class GameRuntimeAdapter:
                         "rewardAmount": reward.reward_amount,
                     }
                 )
+            )
+        )
+
+    def claim_discovery_rewards(self) -> ActionResult:
+        return self._action_result(self._evaluate_action(_DISCOVERY_CLAIM_EXPRESSION))
+
+    def skip_free_timer(self) -> ActionResult:
+        return self._action_result(self._evaluate_action(_FREE_TIMER_SKIP_EXPRESSION))
+
+    def buy_extra_worker(self, gem_reserve: int, max_purchased: int) -> ActionResult:
+        if self.observation_only:
+            return ActionResult(ActionStatus.REJECTED, "observation-only-runtime")
+        # The game loads the popup's assets before it shows, so allow more time.
+        return self._action_result(
+            self._evaluate(
+                _extra_worker_purchase_expression(gem_reserve, max_purchased),
+                timeout=20.0,
+                retry=False,
             )
         )
 

@@ -26,6 +26,7 @@ from farm_merge_valet.cdp.targets import (
     read_browser_metadata,
     reopen_page_url,
     restart_game_page,
+    show_hidden_game_window,
 )
 from farm_merge_valet.cdp.transport import CdpConnectionError
 from farm_merge_valet.config import AppConfig
@@ -88,6 +89,63 @@ class BrowserStatus:
     def game_frame_available(self) -> bool:
         """Whether a matching game iframe exists, independent of runtime readiness."""
         return self.game_loaded
+
+
+_MIN_VISIBLE_WIDTH = 200
+_MIN_VISIBLE_HEIGHT = 100
+
+
+def recenter_saved_window(profile_dir: Path) -> bool:
+    """Move a saved off-screen browser window back to the middle of the screen.
+
+    Chrome reopens wherever its window was when it closed. If that was
+    off-screen (the game window was hidden), the window would come back as a
+    sliver at the screen edge that cannot be grabbed. Returns whether the saved
+    position was changed.
+    """
+    preferences = profile_dir / "Default" / "Preferences"
+    try:
+        data = json.loads(preferences.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    browser = data.get("browser") if isinstance(data, dict) else None
+    placement = browser.get("window_placement") if isinstance(browser, dict) else None
+    if not isinstance(placement, dict):
+        return False
+    keys = ("left", "top", "right", "bottom")
+    if not all(isinstance(placement.get(key), int) for key in keys):
+        return False
+    area_left = placement.get("work_area_left", 0)
+    area_top = placement.get("work_area_top", 0)
+    area_right = placement.get("work_area_right", 1536)
+    area_bottom = placement.get("work_area_bottom", 816)
+    if not all(isinstance(value, int) for value in (area_left, area_top, area_right, area_bottom)):
+        return False
+    left, top, right, bottom = (placement[key] for key in keys)
+    visible_width = min(right, area_right) - max(left, area_left)
+    visible_height = min(bottom, area_bottom) - max(top, area_top)
+    if visible_width >= _MIN_VISIBLE_WIDTH and visible_height >= _MIN_VISIBLE_HEIGHT:
+        return False
+    area_width = area_right - area_left
+    area_height = area_bottom - area_top
+    width = max(400, min(max(right - left, 800), area_width - 40))
+    height = max(300, min(max(bottom - top, 600), area_height - 40))
+    new_left = area_left + (area_width - width) // 2
+    new_top = area_top + (area_height - height) // 2
+    placement.update(
+        left=new_left,
+        top=new_top,
+        right=new_left + width,
+        bottom=new_top + height,
+        maximized=False,
+    )
+    try:
+        preferences.write_text(
+            json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8"
+        )
+    except OSError:
+        return False
+    return True
 
 
 class BrowserManagerError(RuntimeError):
@@ -382,6 +440,13 @@ class BrowserManager:
         installation = self._installation()
         profile_dir = self.profile_dir(installation.kind)
         self._write_marker(installation, profile_dir)
+        if recenter_saved_window(profile_dir):
+            log_event(
+                logger,
+                logging.INFO,
+                "browser.window_recentered",
+                "Moved the browser's saved off-screen window back to the screen centre.",
+            )
         arguments = [
             str(installation.executable),
             f"--remote-debugging-port={self.settings.cdp_port}",
@@ -624,6 +689,12 @@ class BrowserManager:
                 "Refusing to close the browser: its profile has no matching Farm Merge Valet "
                 "ownership marker."
             )
+        try:
+            # Chrome saves its window position on exit; never let it save the
+            # off-screen spot the "hide game window" button uses.
+            show_hidden_game_window(self.settings.cdp_port)
+        except (CdpConnectionError, OSError, ValueError):
+            pass
         try:
             close_browser(self.settings.cdp_port)
         except CdpConnectionError:

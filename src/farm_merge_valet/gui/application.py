@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from farm_merge_valet.config import ConfigStore
 from farm_merge_valet.gui.branding import app_icon
 from farm_merge_valet.gui.controller import ApplicationController
+from farm_merge_valet.gui.i18n_ru import install_russian
 from farm_merge_valet.gui.main_window import MainWindow as _MainWindow
 from farm_merge_valet.gui.theme import apply_theme
 from farm_merge_valet.observability.logging import configure_logging, logging_sink
@@ -28,6 +29,7 @@ def run_application(store: ConfigStore | None = None) -> int:
     app.setApplicationName("Farm Merge Valet")
     app.setWindowIcon(app_icon())
     app.setQuitOnLastWindowClosed(False)
+    install_russian(app)
     config_store = store or ConfigStore()
     try:
         config = config_store.load()

@@ -99,6 +99,7 @@ class MarketplacePage(CatalogTreePage):
         self.toolbar = scaffold.toolbar
         self.toolbar.filter_requested.connect(self._filter)
         self.page_layout.addWidget(self.toolbar)
+        self.dock_configuration_header(self.configuration_header)
         self.page_layout.addWidget(self.tree, 1)
         if populate_immediately:
             self.populate()

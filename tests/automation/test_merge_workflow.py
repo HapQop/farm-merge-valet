@@ -48,6 +48,18 @@ class FakeRuntime:
         self.shop_orders: tuple[ShopOrder, ...] = ()
         self.board_state: dict[tuple[int, int], LiveCellState] | None = {}
 
+    def skip_free_timer(self):
+        self.free_skips = getattr(self, "free_skips", 0) + 1
+        return getattr(
+            self, "free_skip_result", ActionResult(ActionStatus.REJECTED, "no-free-skip")
+        )
+
+    def claim_discovery_rewards(self):
+        self.discovery_claims = getattr(self, "discovery_claims", 0) + 1
+        return getattr(
+            self, "discovery_result", ActionResult(ActionStatus.REJECTED, "nothing-to-claim")
+        )
+
     def set_cancel_event(self, cancel_event):
         self.cancel_event = cancel_event
 
@@ -141,6 +153,8 @@ def bare_bot() -> Bot:
     bot._blueprint_policy_keys = {"milk": "ingredients/milk"}
     bot._direct_interaction_ids = frozenset({"milk"})
     bot._reward_interaction_ids = frozenset()
+    bot._mergeable_ids = frozenset()
+    bot._crate_backlog = 0
     bot._shovelable_ids = frozenset()
     bot._last_health = None
     bot._last_wait_reason = None
